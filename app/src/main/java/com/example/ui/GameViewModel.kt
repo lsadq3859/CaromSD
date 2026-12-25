@@ -42,6 +42,7 @@ import com.example.data.remote.CloudMatchRoom
 import com.example.data.remote.CloudPlayerGift
 import com.example.data.remote.FirestoreRepository
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
@@ -113,7 +114,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     val sound = SoundManager(application)
     val adManager = AdManager(application)
     val adGuard = AdGuard()
-    val firestoreRepo = FirestoreRepository(application)
+    private val firebaseReady: Boolean = FirebaseApp.getApps(application).isNotEmpty()
+    private val firebaseAuth: FirebaseAuth? = if (firebaseReady) Firebase.auth else null
+    val firestoreRepo: FirestoreRepository? = if (firebaseReady) FirestoreRepository(application) else null
 
     private val _screenStack = MutableStateFlow<List<AppScreen>>(listOf(AppScreen.Home))
     val currentScreen: StateFlow<AppScreen> = MutableStateFlow<AppScreen>(AppScreen.Home).also { flow ->
@@ -124,8 +127,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _toast = MutableStateFlow<String?>(null)
     private val _cloudMessage = MutableStateFlow<String?>(null)
-    private val _authUid = MutableStateFlow(Firebase.auth.currentUser?.uid)
-    private val _authEmail = MutableStateFlow(Firebase.auth.currentUser?.email)
+    private val _authUid = MutableStateFlow(firebaseAuth?.currentUser?.uid)
+    private val _authEmail = MutableStateFlow(firebaseAuth?.currentUser?.email)
     private val _leaderboard = MutableStateFlow<List<CloudLeaderboardEntry>>(emptyList())
     private val _waitingRooms = MutableStateFlow<List<CloudMatchRoom>>(emptyList())
     private val _spectatableRooms = MutableStateFlow<List<CloudMatchRoom>>(emptyList())
@@ -274,7 +277,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch { seedIfNeeded() }
-        Firebase.auth.addAuthStateListener(authListener)
+        firebaseAuth?.addAuthStateListener(authListener)
     }
 
     private suspend fun seedIfNeeded() {
@@ -394,8 +397,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             val p = dao.getPlayer() ?: PlayerEntity()
             val updated = p.copy(username = clean, countryCode = countryCode.take(4))
             dao.savePlayer(updated)
-            if (!Firebase.auth.currentUser?.uid.isNullOrBlank()) {
-                firestoreRepo.syncPlayerToCloud(updated)
+            if (!firebaseAuth?.currentUser?.uid.isNullOrBlank()) {
+                firestoreRepo?.syncPlayerToCloud(updated)
             }
             showToast(if (updated.languageCode == "ar") "تم حفظ الملف الشخصي" else "Profile saved")
         }
@@ -702,8 +705,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 sound.playDefeatTone()
             }
 
-            if (!Firebase.auth.currentUser?.uid.isNullOrBlank()) {
-                firestoreRepo.syncPlayerToCloud(updated)
+            if (!firebaseAuth?.currentUser?.uid.isNullOrBlank()) {
+                firestoreRepo?.syncPlayerToCloud(updated)
             }
         }
     }
@@ -748,12 +751,13 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun syncCloudNow() {
         viewModelScope.launch {
             val p = dao.getPlayer() ?: return@launch
-            if (Firebase.auth.currentUser?.uid.isNullOrBlank()) {
+            val repo = firestoreRepo
+            if (repo == null || firebaseAuth?.currentUser?.uid.isNullOrBlank()) {
                 _cloudMessage.value = if (p.languageCode == "ar") "سجّل الدخول بـ Google لمزامنة السحابة" else "Sign in with Google to sync cloud"
                 return@launch
             }
             _cloudMessage.value = if (p.languageCode == "ar") "جاري المزامنة..." else "Syncing..."
-            val res = firestoreRepo.syncPlayerToCloud(p)
+            val res = repo.syncPlayerToCloud(p)
             _cloudMessage.value = if (res.isSuccess) {
                 if (p.languageCode == "ar") "تم حفظ التقدم على السحابة بنجاح" else "Cloud progress synced!"
             } else {
@@ -766,7 +770,11 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun createOnlineRoom(gameModeKey: String, isPrivate: Boolean, onCreated: (String, String) -> Unit) {
         viewModelScope.launch {
             val p = dao.getPlayer() ?: return@launch
-            val res = firestoreRepo.createRoom(gameModeKey, isPrivate, p.username, p.level)
+            val repo = firestoreRepo ?: run {
+                showToast(if (p.languageCode == "ar") "الأونلاين غير مهيأ في هذه النسخة التجريبية" else "Online not configured in this build")
+                return@launch
+            }
+            val res = repo.createRoom(gameModeKey, isPrivate, p.username, p.level)
             res.onSuccess { (roomId, code) ->
                 observeActiveRoom(roomId)
                 onCreated(roomId, code)
@@ -780,7 +788,11 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun joinOnlineRoom(roomCode: String, onJoined: (CloudMatchRoom) -> Unit) {
         viewModelScope.launch {
             val p = dao.getPlayer() ?: return@launch
-            val res = firestoreRepo.joinRoomByCode(roomCode, p.username, p.level)
+            val repo = firestoreRepo ?: run {
+                showToast(if (p.languageCode == "ar") "الأونلاين غير مهيأ في هذه النسخة التجريبية" else "Online not configured in this build")
+                return@launch
+            }
+            val res = repo.joinRoomByCode(roomCode, p.username, p.level)
             res.onSuccess { room ->
                 observeActiveRoom(room.id)
                 onJoined(room)
@@ -791,39 +803,40 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun attachCloudObservers() {
+        val repo = firestoreRepo ?: return
         leaderboardJob?.cancel()
         leaderboardJob = viewModelScope.launch {
-            firestoreRepo.observeLeaderboard()
+            repo.observeLeaderboard()
                 .catch { e -> if (e is CancellationException) throw e }
                 .collect { _leaderboard.value = it }
         }
         roomsJob?.cancel()
         roomsJob = viewModelScope.launch {
-            firestoreRepo.observeWaitingRooms()
+            repo.observeWaitingRooms()
                 .catch { e -> if (e is CancellationException) throw e }
                 .collect { _waitingRooms.value = it }
         }
         spectateJob?.cancel()
         spectateJob = viewModelScope.launch {
-            firestoreRepo.observeSpectatableRooms()
+            repo.observeSpectatableRooms()
                 .catch { e -> if (e is CancellationException) throw e }
                 .collect { _spectatableRooms.value = it }
         }
         clubsJob?.cancel()
         clubsJob = viewModelScope.launch {
-            firestoreRepo.observeClubs()
+            repo.observeClubs()
                 .catch { e -> if (e is CancellationException) throw e }
                 .collect { _clubs.value = it }
         }
         liveConfigJob?.cancel()
         liveConfigJob = viewModelScope.launch {
-            firestoreRepo.observeLiveConfig()
+            repo.observeLiveConfig()
                 .catch { e -> if (e is CancellationException) throw e }
                 .collect { _liveConfig.value = it }
         }
         giftsJob?.cancel()
         giftsJob = viewModelScope.launch {
-            firestoreRepo.observeGifts()
+            repo.observeGifts()
                 .catch { e -> if (e is CancellationException) throw e }
                 .collect { _gifts.value = it }
         }
@@ -833,7 +846,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         if (gift.claimed || gift.id.isBlank()) return
         viewModelScope.launch {
             val p = dao.getPlayer() ?: return@launch
-            val res = firestoreRepo.claimGift(gift.id)
+            val repo = firestoreRepo ?: return@launch
+            val res = repo.claimGift(gift.id)
             res.onSuccess {
                 val safeCoins = gift.rewardCoins.coerceIn(0L, 1_000_000L)
                 val safeGems = gift.rewardGems.coerceIn(0L, 50_000L)
@@ -868,9 +882,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun observeActiveRoom(roomId: String) {
+        val repo = firestoreRepo ?: return
         activeRoomJob?.cancel()
         activeRoomJob = viewModelScope.launch {
-            firestoreRepo.observeRoom(roomId)
+            repo.observeRoom(roomId)
                 .catch { e -> if (e is CancellationException) throw e }
                 .collect { _activeRoom.value = it }
         }
@@ -895,9 +910,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun submitOnlineShot(roomId: String, shotPayload: String, winnerUid: String? = null) {
         viewModelScope.launch {
             val room = _activeRoom.value ?: return@launch
-            val uid = Firebase.auth.currentUser?.uid ?: return@launch
+            val repo = firestoreRepo ?: return@launch
+            val uid = firebaseAuth?.currentUser?.uid ?: return@launch
             val nextTurn = room.memberUids.firstOrNull { it != uid } ?: uid
-            firestoreRepo.submitOnlineShot(
+            repo.submitOnlineShot(
                 roomId = roomId,
                 nextTurnUid = nextTurn,
                 nextShotSeq = room.shotSeq + 1L,
@@ -937,11 +953,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun createClub(name: String, tag: String, emblem: String, desc: String) {
         viewModelScope.launch {
             val p = dao.getPlayer() ?: return@launch
-            if (Firebase.auth.currentUser?.uid.isNullOrBlank()) {
+            val repo = firestoreRepo
+            if (repo == null || firebaseAuth?.currentUser?.uid.isNullOrBlank()) {
                 showToast(if (p.languageCode == "ar") "سجّل الدخول بـ Google لإنشاء نادي عالمي" else "Sign in with Google to create a global club")
                 return@launch
             }
-            val res = firestoreRepo.createClub(name, tag, emblem, p.countryCode, desc, p.username, p.level)
+            val res = repo.createClub(name, tag, emblem, p.countryCode, desc, p.username, p.level)
             res.onSuccess { club ->
                 dao.savePlayer(p.copy(activeClubId = club.id, activeClubName = club.name))
                 sound.playRewardClaim()
@@ -955,7 +972,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun joinClub(club: CloudClub) {
         viewModelScope.launch {
             val p = dao.getPlayer() ?: return@launch
-            val res = firestoreRepo.joinClub(club.id, p.username, p.level)
+            val repo = firestoreRepo ?: return@launch
+            val res = repo.joinClub(club.id, p.username, p.level)
             res.onSuccess {
                 dao.savePlayer(p.copy(activeClubId = club.id, activeClubName = club.name))
                 sound.playRewardClaim()
@@ -1021,11 +1039,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun submitReportOrSupport(targetName: String, reason: String, details: String) {
         viewModelScope.launch {
             val p = dao.getPlayer() ?: return@launch
-            if (Firebase.auth.currentUser?.uid.isNullOrBlank()) {
+            val repo = firestoreRepo
+            if (repo == null || firebaseAuth?.currentUser?.uid.isNullOrBlank()) {
                 showToast(if (p.languageCode == "ar") "تم حفظ البلاغ محلياً — سجّل الدخول لإرساله للدعم" else "Sign in with Google to send report to Support")
                 return@launch
             }
-            val res = firestoreRepo.submitSafetyReport(targetName, reason, details)
+            val res = repo.submitSafetyReport(targetName, reason, details)
             res.onSuccess {
                 showToast(if (p.languageCode == "ar") "تم إرسال البلاغ بنجاح" else "Report sent to moderation")
             }.onFailure { e ->
@@ -1058,8 +1077,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     // Full Account & Data Deletion (Play Policy Compliant)
     fun deleteAccountAndData(onDone: () -> Unit) {
         viewModelScope.launch {
-            if (!Firebase.auth.currentUser?.uid.isNullOrBlank()) {
-                firestoreRepo.deleteMyCloudAccountData()
+            if (!firebaseAuth?.currentUser?.uid.isNullOrBlank()) {
+                firestoreRepo?.deleteMyCloudAccountData()
             }
             dao.clearCareerStars()
             dao.clearMatchHistory()
@@ -1283,7 +1302,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
-        Firebase.auth.removeAuthStateListener(authListener)
+        firebaseAuth?.removeAuthStateListener(authListener)
         sound.release()
     }
 }
