@@ -11,14 +11,14 @@
 - **الإصدار الحالي:** `versionCode = 1`, `versionName = "1.0"`
 
 ## 2. المحتويات المهمة
-- `app/src/` — كود Kotlin وJetpack Compose والموارد والاختبارات (`AdGuardTest.kt` وغيرها).
-- `app/google-services.json` — إعداد Firebase (Firestore + Auth).
+- `app/src/` — كود Kotlin وJetpack Compose والموارد والاختبارات (43 اختباراً ناجحاً تشمل `CeramicCarromEngineTest` و`CarromPoolEngineTest` و`DatabaseMigrationTest` و`AdGuardTest`).
+- النمط الجديد المنفصل: `com.example.game.ceramic.*` و`com.example.ui.screens.ceramic.*` (**الكيرم السيراميك** بمضرب الحلقة الكبيرة المفرغة).
 - `firestore.rules`, `firebase.json`, `firebase-blueprint.json`, `firestore.test.js` — قواعد ومخطط واختبارات Firestore.
-- `.github/workflows/android-build.yml` — سير عمل جاهز لـ GitHub Actions لتشغيل الاختبارات وبناء `app-debug.apk`.
+- `.github/workflows/android-build.yml` — سير عمل جاهز لـ GitHub Actions لتشغيل الاختبارات وبناء `app-debug.apk` على الفروع `main`, `master`, `phase-1-foundation`, `ceramic-carrom`.
 - `.env.example` — خانات معرّفات Google AdMob الحقيقية (معلّقة حالياً؛ التطبيق يعمل بمعرّفات الاختبار الرسمية فقط).
 - `metadata.json` — بيانات التطبيق الخاصة بـ AI Studio.
 
-> **ملاحظة أمنية:** لم يُضمَّن `debug.keystore` أو `.env` أو `local.properties` أو مجلدات البناء داخل الأرشيف النظيف.
+> **ملاحظة أمنية:** لم يُضمَّن `app/google-services.json` أو `debug.keystore` أو `debug.keystore.base64` أو `.env` أو `local.properties` أو مجلدات البناء أو مرفقات `public/assets/aistudio/` داخل الحزمة. البناء على GitHub Actions يعمل بدون `google-services.json` لأن `app/build.gradle.kts` يفعّل `MissingGoogleServicesStrategy.WARN`.
 
 ## 3. متطلبات التشغيل والبناء على منصة أخرى / GitHub
 1. **JDK 21** + **Android SDK 37** (مع متغير البيئة `ANDROID_SDK_ROOT`، دون الحاجة لملف `local.properties`).

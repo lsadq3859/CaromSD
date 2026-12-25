@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,8 +43,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
@@ -64,6 +70,8 @@ import com.example.data.model.PlaySource
 import com.example.data.model.PoolSubMode
 import com.example.game.carrompool.CarromPoolThemes
 import com.example.game.carrompool.CpThemeId
+import com.example.game.ceramic.CeramicThemeId
+import com.example.game.ceramic.CeramicThemes
 import com.example.ui.components.GlossyMenuTile
 import com.example.ui.components.GoldRibbonHeader
 import com.example.ui.components.GoldenActionButton
@@ -343,6 +351,14 @@ fun GameSelectScreen(
                         onNavigate(AppScreen.CarromPoolMatch(themeId.id))
                     }
                 )
+                Spacer(Modifier.height(10.dp))
+
+                CeramicCarromStandaloneLaunchCard(
+                    isRtl = strings.isRtl,
+                    onLaunchTheme = { themeId ->
+                        onNavigate(AppScreen.CeramicCarromMatch(themeId.id))
+                    }
+                )
                 Spacer(Modifier.height(14.dp))
             }
         }
@@ -443,6 +459,161 @@ private fun CarromPoolStandaloneLaunchCard(
                             .background(theme.woodMid)
                             .border(1.5.dp, theme.frameCornerCap, CircleShape)
                     )
+                    Text(
+                        text = if (isRtl) tId.labelAr else tId.labelEn,
+                        color = IvoryText,
+                        fontFamily = CairoFont,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CeramicCarromStandaloneLaunchCard(
+    isRtl: Boolean,
+    onLaunchTheme: (CeramicThemeId) -> Unit
+) {
+    val defaultTheme = CeramicThemes.byId(CeramicThemeId.TEAL_PURPLE)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(
+                Brush.linearGradient(
+                    listOf(defaultTheme.tileMid, defaultTheme.tileDark, Color(0xFF0A1D21))
+                )
+            )
+            .border(
+                width = 1.8.dp,
+                brush = Brush.horizontalGradient(
+                    listOf(defaultTheme.bracketColor, defaultTheme.ringHighlight, defaultTheme.bracketColor)
+                ),
+                shape = RoundedCornerShape(18.dp)
+            )
+            .clickable { onLaunchTheme(CeramicThemeId.TEAL_PURPLE) }
+            .padding(14.dp)
+            .testTag("ceramic_carrom_card"),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Mini glossy ceramic tile + signature hollow purple ring icon
+            Canvas(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(
+                        Brush.linearGradient(listOf(defaultTheme.tileLight, defaultTheme.tileDark))
+                    )
+                    .border(2.5.dp, defaultTheme.railMid, RoundedCornerShape(10.dp))
+            ) {
+                val c = Offset(size.width / 2f, size.height / 2f)
+                drawCircle(
+                    color = defaultTheme.lineColor.copy(alpha = 0.65f),
+                    radius = size.minDimension * 0.36f,
+                    center = c,
+                    style = Stroke(width = 1.6f)
+                )
+                val outerR = size.minDimension * 0.30f
+                val innerR = size.minDimension * 0.16f
+                val ringPath = Path().apply {
+                    fillType = PathFillType.EvenOdd
+                    addOval(Rect(c.x - outerR, c.y - outerR, c.x + outerR, c.y + outerR))
+                    addOval(Rect(c.x - innerR, c.y - innerR, c.x + innerR, c.y + innerR))
+                }
+                drawPath(path = ringPath, color = defaultTheme.ringBody)
+                drawCircle(
+                    color = defaultTheme.ringHighlight.copy(alpha = 0.85f),
+                    radius = (outerR + innerR) / 2f,
+                    center = c,
+                    style = Stroke(width = 1.5f)
+                )
+            }
+
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = if (isRtl) "الكيرم السيراميك" else "CERAMIC CARROM",
+                    color = IvoryText,
+                    fontFamily = if (isRtl) CairoFont else RajdhaniFont,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 18.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (isRtl) {
+                        "بلاط لامع انزلاق سلس • مضرب حلقة كبيرة مفرغة • منفصل تماماً"
+                    } else {
+                        "Glossy ceramic slab • Giant hollow ring striker • Standalone"
+                    },
+                    color = IvoryText.copy(alpha = 0.86f),
+                    fontFamily = CairoFont,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 11.5.sp
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(defaultTheme.ringHighlight)
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = if (isRtl) "منفصل" else "SOLO",
+                    color = ArenaVoid,
+                    fontFamily = CairoFont,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 11.sp
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            CeramicThemeId.entries.forEach { tId ->
+                val theme = CeramicThemes.byId(tId)
+                Row(
+                    modifier = Modifier
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(theme.tileDark.copy(alpha = 0.94f))
+                        .border(1.2.dp, theme.ringHighlight.copy(alpha = 0.8f), RoundedCornerShape(12.dp))
+                        .clickable { onLaunchTheme(tId) }
+                        .padding(horizontal = 12.dp)
+                        .testTag("ceramic_theme_${tId.id}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Canvas(modifier = Modifier.size(18.dp)) {
+                        val c = Offset(size.width / 2f, size.height / 2f)
+                        val oR = size.minDimension * 0.48f
+                        val iR = size.minDimension * 0.25f
+                        val p = Path().apply {
+                            fillType = PathFillType.EvenOdd
+                            addOval(Rect(c.x - oR, c.y - oR, c.x + oR, c.y + oR))
+                            addOval(Rect(c.x - iR, c.y - iR, c.x + iR, c.y + iR))
+                        }
+                        drawPath(path = p, color = theme.ringBody)
+                        drawCircle(
+                            color = theme.ringHighlight,
+                            radius = (oR + iR) / 2f,
+                            center = c,
+                            style = Stroke(width = 1.2f)
+                        )
+                    }
                     Text(
                         text = if (isRtl) tId.labelAr else tId.labelEn,
                         color = IvoryText,

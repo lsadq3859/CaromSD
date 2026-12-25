@@ -254,6 +254,7 @@ sealed interface AppScreen {
     data class CarromMatch(val config: LaunchMatchConfig) : AppScreen
     data class BilliardsMatch(val config: LaunchMatchConfig) : AppScreen
     data class CarromPoolMatch(val initialThemeId: String = "purple") : AppScreen
+    data class CeramicCarromMatch(val initialThemeId: String = "teal_purple") : AppScreen
 }
 
 data class QuickChatPreset(

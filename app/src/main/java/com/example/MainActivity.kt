@@ -55,12 +55,14 @@ import com.example.data.remote.attemptAutoSignIn
 import com.example.ui.GameViewModel
 import com.example.ui.components.AdBannerSlot
 import com.example.game.carrompool.CpThemeId
+import com.example.game.ceramic.CeramicThemeId
 import com.example.ui.screens.AcademyScreen
 import com.example.ui.screens.AdPrivacyDialog
 import com.example.ui.screens.BilliardsGameScreen
 import com.example.ui.screens.CareerScreen
 import com.example.ui.screens.CarromGameScreen
 import com.example.ui.screens.carrompool.CarromPoolScreen
+import com.example.ui.screens.ceramic.CeramicCarromScreen
 import com.example.ui.screens.ClubsScreen
 import com.example.ui.screens.DailyRewardsScreen
 import com.example.ui.screens.GameSelectScreen
@@ -430,6 +432,31 @@ private fun ChampionsAppRoot(viewModel: GameViewModel = viewModel()) {
                         playerName = state.player.username,
                         playerLevel = state.player.level,
                         initialThemeId = CpThemeId.fromId(screen.initialThemeId),
+                        strings = strings,
+                        sound = viewModel.sound,
+                        sfxEnabled = state.player.sfxEnabled,
+                        sfxVolume = state.player.sfxVolume,
+                        musicEnabled = state.player.musicEnabled,
+                        musicVolume = state.player.musicVolume,
+                        vibrationEnabled = state.player.vibrationEnabled,
+                        initialAimGuideEnabled = state.player.aimGuideEnabled,
+                        onAudioChange = { sfxE, sfxV, musE, musV, vib ->
+                            viewModel.updateAudioSettings(
+                                musicEnabled = musE,
+                                musicVolume = musV,
+                                sfxEnabled = sfxE,
+                                sfxVolume = sfxV,
+                                vibrationEnabled = vib
+                            )
+                        },
+                        onAimGuideChange = { viewModel.updateGameplaySettings(aimGuide = it) },
+                        onExit = viewModel::navigateBack
+                    )
+
+                    is AppScreen.CeramicCarromMatch -> CeramicCarromScreen(
+                        playerName = state.player.username,
+                        playerLevel = state.player.level,
+                        initialThemeId = CeramicThemeId.fromId(screen.initialThemeId),
                         strings = strings,
                         sound = viewModel.sound,
                         sfxEnabled = state.player.sfxEnabled,
