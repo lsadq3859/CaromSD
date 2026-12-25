@@ -1,0 +1,146 @@
+{
+  "entities": {
+    "PlayerProfile": {
+      "title": "PlayerProfile",
+      "description": "Cloud-synced player progression, stats, equipped cosmetics, and rank.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "username": { "type": "string", "description": "Unique display name (2-24 chars)." },
+        "countryCode": { "type": "string", "description": "Two-letter country code." },
+        "avatarId": { "type": "string", "description": "Equipped avatar identifier." },
+        "frameId": { "type": "string", "description": "Equipped profile frame identifier." },
+        "level": { "type": "integer", "description": "Player level." },
+        "xp": { "type": "integer", "description": "Current XP toward next level." },
+        "coins": { "type": "integer", "description": "Gold coins balance." },
+        "gems": { "type": "integer", "description": "Gems balance." },
+        "wins": { "type": "integer", "description": "Total wins." },
+        "losses": { "type": "integer", "description": "Total losses." },
+        "carromStage": { "type": "integer", "description": "Highest unlocked Carrom career stage (1-100)." },
+        "poolStage": { "type": "integer", "description": "Highest unlocked Billiards career stage (1-100)." },
+        "equippedCueId": { "type": "string", "description": "Equipped cue stick ID." },
+        "equippedStrikerId": { "type": "string", "description": "Equipped carrom striker ID." },
+        "equippedTableId": { "type": "string", "description": "Equipped table skin ID." },
+        "rankTier": { "type": "string", "enum": ["BRONZE", "SILVER", "GOLD", "PLATINUM", "DIAMOND", "LEGEND"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on create." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "username", "level", "xp", "coins", "gems", "wins", "losses", "rankTier", "createdAt", "updatedAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public non-PII global leaderboard ranking record.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "username": { "type": "string" },
+        "countryCode": { "type": "string" },
+        "avatarId": { "type": "string" },
+        "level": { "type": "integer" },
+        "wins": { "type": "integer" },
+        "losses": { "type": "integer" },
+        "rating": { "type": "integer" },
+        "rankTier": { "type": "string", "enum": ["BRONZE", "SILVER", "GOLD", "PLATINUM", "DIAMOND", "LEGEND"] },
+        "publicVisible": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "username", "level", "wins", "losses", "rating", "rankTier", "publicVisible", "updatedAt"]
+    },
+    "FriendEntry": {
+      "title": "FriendEntry",
+      "description": "Player's saved friend entry.",
+      "type": "object",
+      "properties": {
+        "friendUid": { "type": "string" },
+        "username": { "type": "string" },
+        "countryCode": { "type": "string" },
+        "level": { "type": "integer" },
+        "rankTier": { "type": "string", "enum": ["BRONZE", "SILVER", "GOLD", "PLATINUM", "DIAMOND", "LEGEND"] },
+        "status": { "type": "string", "enum": ["ONLINE", "IN_GAME", "OFFLINE"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["friendUid", "username", "level", "rankTier", "status", "createdAt"]
+    },
+    "MatchHistoryRecord": {
+      "title": "MatchHistoryRecord",
+      "description": "Immutable completed match history record for the player.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "gameMode": { "type": "string" },
+        "opponentName": { "type": "string" },
+        "won": { "type": "boolean" },
+        "playerScore": { "type": "integer" },
+        "opponentScore": { "type": "integer" },
+        "coinsDelta": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "gameMode", "opponentName", "won", "playerScore", "opponentScore", "coinsDelta", "createdAt"]
+    },
+    "MatchRoom": {
+      "title": "MatchRoom",
+      "description": "Online multiplayer or private code room for real-time turn synchronization.",
+      "type": "object",
+      "properties": {
+        "roomCode": { "type": "string" },
+        "hostUid": { "type": "string" },
+        "hostName": { "type": "string" },
+        "hostLevel": { "type": "integer" },
+        "guestUid": { "type": "string" },
+        "guestName": { "type": "string" },
+        "guestLevel": { "type": "integer" },
+        "memberUids": { "type": "array" },
+        "gameMode": { "type": "string", "enum": ["CARROM_CLASSIC", "CARROM_FREESTYLE", "CARROM_DISC", "POOL_8BALL", "POOL_9BALL"] },
+        "roomPrivacy": { "type": "string", "enum": ["PUBLIC", "PRIVATE"] },
+        "status": { "type": "string", "enum": ["WAITING", "PLAYING", "FINISHED"] },
+        "turnUid": { "type": "string" },
+        "shotSeq": { "type": "integer" },
+        "lastShotPayload": { "type": "string" },
+        "boardSnapshot": { "type": "string" },
+        "winnerUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomCode", "hostUid", "hostName", "hostLevel", "memberUids", "gameMode", "roomPrivacy", "status", "turnUid", "shotSeq", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Safe preset chat phrase inside a multiplayer room.",
+      "type": "object",
+      "properties": {
+        "senderUid": { "type": "string" },
+        "senderName": { "type": "string" },
+        "presetKey": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderUid", "senderName", "presetKey", "memberUids", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/PlayerProfile" },
+      "description": "Private player profile and progression scoped strictly to owner."
+    },
+    "/users/{userId}/friends/{friendId}": {
+      "schema": { "$ref": "#/entities/FriendEntry" },
+      "description": "Owner's saved friends list."
+    },
+    "/users/{userId}/matchHistory/{matchId}": {
+      "schema": { "$ref": "#/entities/MatchHistoryRecord" },
+      "description": "Owner's match history records."
+    },
+    "/leaderboard/{userId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Public non-PII leaderboard entries written only by owner."
+    },
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/MatchRoom" },
+      "description": "Online matchmaking and private code rooms."
+    },
+    "/rooms/{roomId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Safe preset chat messages inside rooms with denormalized memberUids."
+    }
+  }
+}

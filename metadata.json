@@ -1,0 +1,6 @@
+{
+  "name": "Carrom & Billiards",
+  "description": "Ultimate Carrom & 3D Billiards Champions with realistic physics, 100+ career stages per game, AI opponents, tournaments, shop upgrades, daily rewards, Arabic RTL & English support, offline mode, and online multiplayer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
