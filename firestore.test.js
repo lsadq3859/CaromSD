@@ -57,11 +57,31 @@ test("Unauthenticated users cannot read or write any collection", async () => {
   );
 });
 
-test("PlayerProfile: owner CRUD succeeds and cross-user/shadow/future-ts denied", async () => {
+test("PlayerProfile: starter create & cosmetic update succeed; economy/progression spoofing denied", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const now = new Date(Date.now() - 2000);
 
+  // Forged economy/level values on create MUST FAIL
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      username: "Cheater",
+      level: 45,
+      xp: 3250,
+      coins: 250750,
+      gems: 8750,
+      wins: 850,
+      losses: 0,
+      carromStage: 12,
+      poolStage: 18,
+      rankTier: "PLATINUM",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Valid starter-defaults create succeeds
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).set({
       userId: ALICE_UID,
@@ -69,29 +89,65 @@ test("PlayerProfile: owner CRUD succeeds and cross-user/shadow/future-ts denied"
       countryCode: "EG",
       avatarId: "champion_1",
       frameId: "gold_royal",
-      level: 45,
-      xp: 3250,
-      coins: 250750,
-      gems: 8750,
-      wins: 850,
-      losses: 330,
-      carromStage: 12,
-      poolStage: 18,
+      level: 1,
+      xp: 0,
+      coins: 0,
+      gems: 0,
+      wins: 0,
+      losses: 0,
+      carromStage: 1,
+      poolStage: 1,
       equippedCueId: "cue_royal_gold",
       equippedStrikerId: "striker_navy_star",
       equippedTableId: "table_emerald",
-      rankTier: "PLATINUM",
+      rankTier: "BRONZE",
       createdAt: now,
       updatedAt: now,
     })
   );
 
-  // Partial update allowed
+  // Legitimate cosmetic/identity update succeeds
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).update({
-      coins: 252000,
-      wins: 851,
+      username: "ProPlayerEG",
+      avatarId: "champion_2",
+      equippedTableId: "table_classic",
       updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Client tampering with ANY economy or progression field MUST FAIL
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      coins: 999999,
+      updatedAt: new Date(Date.now() - 900),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      gems: 50000,
+      updatedAt: new Date(Date.now() - 900),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      level: 99,
+      xp: 50000,
+      updatedAt: new Date(Date.now() - 900),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      wins: 500,
+      losses: 0,
+      updatedAt: new Date(Date.now() - 900),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      carromStage: 100,
+      rankTier: "LEGEND",
+      updatedAt: new Date(Date.now() - 900),
     })
   );
 
@@ -106,7 +162,7 @@ test("PlayerProfile: owner CRUD succeeds and cross-user/shadow/future-ts denied"
   // Future timestamp rejected
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).update({
-      coins: 300000,
+      username: "FutureUser",
       updatedAt: new Date(Date.now() + 60000),
     })
   );
@@ -123,29 +179,72 @@ test("PlayerProfile: owner CRUD succeeds and cross-user/shadow/future-ts denied"
   await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
   await assertFails(
     bobDb.collection("users").doc(ALICE_UID).update({
-      coins: 0,
+      username: "Hijacked",
       updatedAt: new Date(Date.now() - 1000),
     })
   );
 });
 
-test("Leaderboard: owner writes own public entry; signed-in filtered query succeeds", async () => {
+test("Leaderboard: starter create & cosmetic update succeed; rating/wins/rank spoofing denied", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
 
+  // Forged rating/rank on create MUST FAIL
+  await assertFails(
+    aliceDb.collection("leaderboard").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      username: "Cheater",
+      countryCode: "SA",
+      avatarId: "champion_1",
+      level: 45,
+      wins: 850,
+      losses: 0,
+      rating: 9999,
+      rankTier: "DIAMOND",
+      publicVisible: true,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Valid starter-defaults leaderboard create succeeds
   await assertSucceeds(
     aliceDb.collection("leaderboard").doc(ALICE_UID).set({
       userId: ALICE_UID,
       username: "ProPlayer",
       countryCode: "SA",
       avatarId: "champion_1",
-      level: 45,
-      wins: 850,
-      losses: 330,
-      rating: 2450,
-      rankTier: "DIAMOND",
+      level: 1,
+      wins: 0,
+      losses: 0,
+      rating: 1000,
+      rankTier: "BRONZE",
       publicVisible: true,
       updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Valid identity update succeeds
+  await assertSucceeds(
+    aliceDb.collection("leaderboard").doc(ALICE_UID).update({
+      username: "ProPlayerSA",
+      publicVisible: true,
+      updatedAt: new Date(Date.now() - 800),
+    })
+  );
+
+  // Owner cannot spoof own rating/wins/level/rankTier
+  await assertFails(
+    aliceDb.collection("leaderboard").doc(ALICE_UID).update({
+      rating: 5000,
+      updatedAt: new Date(Date.now() - 700),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("leaderboard").doc(ALICE_UID).update({
+      wins: 999,
+      level: 80,
+      rankTier: "LEGEND",
+      updatedAt: new Date(Date.now() - 700),
     })
   );
 
@@ -154,7 +253,7 @@ test("Leaderboard: owner writes own public entry; signed-in filtered query succe
   );
   await assertFails(
     bobDb.collection("leaderboard").doc(ALICE_UID).update({
-      rating: 10,
+      username: "Hijack",
       updatedAt: new Date(Date.now() - 1000),
     })
   );

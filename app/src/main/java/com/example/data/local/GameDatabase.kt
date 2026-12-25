@@ -10,6 +10,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "player_profile")
@@ -327,13 +329,182 @@ abstract class GameDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: GameDatabase? = null
 
+        private fun addColumnIfMissing(
+            db: SupportSQLiteDatabase,
+            table: String,
+            column: String,
+            definition: String
+        ) {
+            val existingColumns = mutableSetOf<String>()
+            db.query("PRAGMA table_info(`$table`)").use { cursor ->
+                val nameIdx = cursor.getColumnIndex("name")
+                while (cursor.moveToNext()) {
+                    if (nameIdx >= 0) existingColumns.add(cursor.getString(nameIdx))
+                }
+            }
+            if (!existingColumns.contains(column)) {
+                db.execSQL("ALTER TABLE `$table` ADD COLUMN `$column` $definition")
+            }
+        }
+
+        private fun ensureBaseExpansionTables(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `blocked_players` (
+                    `playerKey` TEXT NOT NULL,
+                    `displayName` TEXT NOT NULL,
+                    `blockedAtMillis` INTEGER NOT NULL,
+                    PRIMARY KEY(`playerKey`)
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `academy_progress` (
+                    `lessonId` TEXT NOT NULL,
+                    `completed` INTEGER NOT NULL,
+                    `bestScore` INTEGER NOT NULL,
+                    PRIMARY KEY(`lessonId`)
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `world_tour_progress` (
+                    `cityId` TEXT NOT NULL,
+                    `carromWon` INTEGER NOT NULL,
+                    `poolWon` INTEGER NOT NULL,
+                    `rewardClaimed` INTEGER NOT NULL,
+                    PRIMARY KEY(`cityId`)
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `saved_highlights` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `gameMode` TEXT NOT NULL,
+                    `title` TEXT NOT NULL,
+                    `summary` TEXT NOT NULL,
+                    `savedAtMillis` INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `analytics_events` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `eventName` TEXT NOT NULL,
+                    `category` TEXT NOT NULL,
+                    `value` INTEGER NOT NULL,
+                    `createdAtMillis` INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+        }
+
+        private fun ensureAdTables(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `ad_policy` (
+                    `id` INTEGER NOT NULL,
+                    `bannerEnabled` INTEGER NOT NULL,
+                    `interstitialEnabled` INTEGER NOT NULL,
+                    `rewardedEnabled` INTEGER NOT NULL,
+                    `interstitialEveryNMatches` INTEGER NOT NULL,
+                    `interstitialCooldownSec` INTEGER NOT NULL,
+                    `dailyRewardedCap` INTEGER NOT NULL,
+                    `nonPersonalizedAds` INTEGER NOT NULL,
+                    `privacyConsentAccepted` INTEGER NOT NULL,
+                    `rewardedTodayCount` INTEGER NOT NULL,
+                    `rewardedLastDay` INTEGER NOT NULL,
+                    `lastInterstitialMillis` INTEGER NOT NULL,
+                    `offlineMatchesSinceAd` INTEGER NOT NULL,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `ad_events` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `format` TEXT NOT NULL,
+                    `placement` TEXT NOT NULL,
+                    `eventType` TEXT NOT NULL,
+                    `countryCode` TEXT NOT NULL,
+                    `estimatedTestMicros` INTEGER NOT NULL,
+                    `rewardCoinsGranted` INTEGER NOT NULL,
+                    `isTestMode` INTEGER NOT NULL,
+                    `timestampMillis` INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+        }
+
+        private fun ensurePlayerProfileExpansionColumns(db: SupportSQLiteDatabase) {
+            addColumnIfMissing(db, "player_profile", "frameId", "TEXT NOT NULL DEFAULT 'frame_default'")
+            addColumnIfMissing(db, "player_profile", "carromRating", "INTEGER NOT NULL DEFAULT 1280")
+            addColumnIfMissing(db, "player_profile", "billiardsRating", "INTEGER NOT NULL DEFAULT 1320")
+            addColumnIfMissing(db, "player_profile", "carromWins", "INTEGER NOT NULL DEFAULT 0")
+            addColumnIfMissing(db, "player_profile", "carromLosses", "INTEGER NOT NULL DEFAULT 0")
+            addColumnIfMissing(db, "player_profile", "poolWins", "INTEGER NOT NULL DEFAULT 0")
+            addColumnIfMissing(db, "player_profile", "poolLosses", "INTEGER NOT NULL DEFAULT 0")
+            addColumnIfMissing(db, "player_profile", "championPoints", "INTEGER NOT NULL DEFAULT 0")
+            addColumnIfMissing(db, "player_profile", "seasonXp", "INTEGER NOT NULL DEFAULT 0")
+            addColumnIfMissing(db, "player_profile", "seasonClaimedFreeTier", "INTEGER NOT NULL DEFAULT 0")
+            addColumnIfMissing(db, "player_profile", "activeClubId", "TEXT")
+            addColumnIfMissing(db, "player_profile", "activeClubName", "TEXT")
+            addColumnIfMissing(db, "player_profile", "equippedBallSetId", "TEXT NOT NULL DEFAULT 'balls_pro'")
+            addColumnIfMissing(db, "player_profile", "equippedTrailId", "TEXT NOT NULL DEFAULT 'trail_gold'")
+            addColumnIfMissing(db, "player_profile", "equippedVictoryFxId", "TEXT NOT NULL DEFAULT 'fx_confetti'")
+            addColumnIfMissing(db, "player_profile", "leftHandedMode", "INTEGER NOT NULL DEFAULT 0")
+            addColumnIfMissing(db, "player_profile", "reducedMotion", "INTEGER NOT NULL DEFAULT 0")
+            addColumnIfMissing(db, "player_profile", "ambientEnabled", "INTEGER NOT NULL DEFAULT 1")
+            addColumnIfMissing(db, "player_profile", "ambientVolume", "REAL NOT NULL DEFAULT 0.40")
+            addColumnIfMissing(db, "player_profile", "cameraSensitivity", "REAL NOT NULL DEFAULT 1.0")
+            addColumnIfMissing(db, "player_profile", "playerCode", "TEXT NOT NULL DEFAULT 'UCB-100000'")
+            addColumnIfMissing(db, "player_profile", "totalMatchesStarted", "INTEGER NOT NULL DEFAULT 0")
+            addColumnIfMissing(db, "player_profile", "totalMatchesCompleted", "INTEGER NOT NULL DEFAULT 0")
+        }
+
+        /** Safe non-destructive migration from v1 to v2 (adds expansion profile fields & tables). */
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                ensurePlayerProfileExpansionColumns(db)
+                ensureBaseExpansionTables(db)
+            }
+        }
+
+        /** Safe non-destructive migration from v2 to v3 (adds camera, audio, telemetry & safety tables). */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                ensurePlayerProfileExpansionColumns(db)
+                ensureBaseExpansionTables(db)
+            }
+        }
+
+        /** Safe non-destructive migration from v3 to v4 (adds AdMob policy & metrics tables while keeping all user data). */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                ensurePlayerProfileExpansionColumns(db)
+                ensureBaseExpansionTables(db)
+                ensureAdTables(db)
+            }
+        }
+
+        val ALL_MIGRATIONS: Array<Migration> = arrayOf(
+            MIGRATION_1_2,
+            MIGRATION_2_3,
+            MIGRATION_3_4
+        )
+
         fun getInstance(context: Context): GameDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     GameDatabase::class.java,
                     "carrom_billiards_db"
-                ).fallbackToDestructiveMigration(true).build().also { INSTANCE = it }
+                ).addMigrations(*ALL_MIGRATIONS).build().also { INSTANCE = it }
             }
         }
     }

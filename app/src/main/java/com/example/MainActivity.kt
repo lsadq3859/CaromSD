@@ -355,7 +355,18 @@ private fun ChampionsAppRoot(viewModel: GameViewModel = viewModel()) {
                                     onCompleted = { earned -> if (earned) onRewarded() }
                                 )
                             }
-                        } else null
+                        } else null,
+                        onAudioChange = { sfxE, sfxV, musE, musV, vib ->
+                            viewModel.updateAudioSettings(
+                                musicEnabled = musE,
+                                musicVolume = musV,
+                                sfxEnabled = sfxE,
+                                sfxVolume = sfxV,
+                                vibrationEnabled = vib
+                            )
+                        },
+                        onAimGuideChange = { viewModel.updateGameplaySettings(aimGuide = it) },
+                        onCameraSensitivityChange = viewModel::updateCameraSettings
                     )
 
                     is AppScreen.BilliardsMatch -> BilliardsGameScreen(
@@ -401,7 +412,18 @@ private fun ChampionsAppRoot(viewModel: GameViewModel = viewModel()) {
                                     onCompleted = { earned -> if (earned) onRewarded() }
                                 )
                             }
-                        } else null
+                        } else null,
+                        onAudioChange = { sfxE, sfxV, musE, musV, vib ->
+                            viewModel.updateAudioSettings(
+                                musicEnabled = musE,
+                                musicVolume = musV,
+                                sfxEnabled = sfxE,
+                                sfxVolume = sfxV,
+                                vibrationEnabled = vib
+                            )
+                        },
+                        onAimGuideChange = { viewModel.updateGameplaySettings(aimGuide = it) },
+                        onCameraSensitivityChange = viewModel::updateCameraSettings
                     )
 
                     is AppScreen.CarromPoolMatch -> CarromPoolScreen(
@@ -410,6 +432,22 @@ private fun ChampionsAppRoot(viewModel: GameViewModel = viewModel()) {
                         initialThemeId = CpThemeId.fromId(screen.initialThemeId),
                         strings = strings,
                         sound = viewModel.sound,
+                        sfxEnabled = state.player.sfxEnabled,
+                        sfxVolume = state.player.sfxVolume,
+                        musicEnabled = state.player.musicEnabled,
+                        musicVolume = state.player.musicVolume,
+                        vibrationEnabled = state.player.vibrationEnabled,
+                        initialAimGuideEnabled = state.player.aimGuideEnabled,
+                        onAudioChange = { sfxE, sfxV, musE, musV, vib ->
+                            viewModel.updateAudioSettings(
+                                musicEnabled = musE,
+                                musicVolume = musV,
+                                sfxEnabled = sfxE,
+                                sfxVolume = sfxV,
+                                vibrationEnabled = vib
+                            )
+                        },
+                        onAimGuideChange = { viewModel.updateGameplaySettings(aimGuide = it) },
                         onExit = viewModel::navigateBack
                     )
                 }

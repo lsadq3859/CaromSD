@@ -2,9 +2,9 @@ name: Android Build & Unit Tests
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, phase-1-foundation ]
   pull_request:
-    branches: [ main, master ]
+    branches: [ main, master, phase-1-foundation ]
   workflow_dispatch:
 
 jobs:

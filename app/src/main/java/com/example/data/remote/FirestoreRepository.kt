@@ -52,63 +52,68 @@ class FirestoreRepository(private val db: FirebaseFirestore) {
                     "countryCode" to player.countryCode.take(8),
                     "avatarId" to player.avatarId.take(64),
                     "frameId" to player.frameId.take(64),
-                    "level" to player.level.coerceIn(1, 500).toLong(),
-                    "xp" to player.xp.coerceIn(0, 1_000_000).toLong(),
-                    "coins" to player.coins.coerceIn(0, 999_999_999L),
-                    "gems" to player.gems.coerceIn(0, 9_999_999L),
-                    "wins" to player.wins.coerceIn(0, 1_000_000).toLong(),
-                    "losses" to player.losses.coerceIn(0, 1_000_000).toLong(),
-                    "carromStage" to player.carromHighestStage.coerceIn(1, 100).toLong(),
-                    "poolStage" to player.poolHighestStage.coerceIn(1, 100).toLong(),
+                    // Server-locked starter defaults: clients cannot mint coins/gems/level/wins
+                    "level" to 1L,
+                    "xp" to 0L,
+                    "coins" to 0L,
+                    "gems" to 0L,
+                    "wins" to 0L,
+                    "losses" to 0L,
+                    "carromStage" to 1L,
+                    "poolStage" to 1L,
                     "equippedCueId" to player.equippedCueId.take(64),
                     "equippedStrikerId" to player.equippedStrikerId.take(64),
                     "equippedTableId" to player.equippedTableId.take(64),
                     "playerCode" to player.playerCode.take(16),
-                    "rankTier" to tier,
+                    "rankTier" to "BRONZE",
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
-                ).filterValues { it != null }
+                )
                 docRef.set(createPayload).await()
             } else {
+                // Only identity & cosmetic fields may be updated from the client
                 val updatePayload = mapOf(
                     "username" to safeName,
                     "countryCode" to player.countryCode.take(8),
                     "avatarId" to player.avatarId.take(64),
                     "frameId" to player.frameId.take(64),
-                    "level" to player.level.coerceIn(1, 500).toLong(),
-                    "xp" to player.xp.coerceIn(0, 1_000_000).toLong(),
-                    "coins" to player.coins.coerceIn(0, 999_999_999L),
-                    "gems" to player.gems.coerceIn(0, 9_999_999L),
-                    "wins" to player.wins.coerceIn(0, 1_000_000).toLong(),
-                    "losses" to player.losses.coerceIn(0, 1_000_000).toLong(),
-                    "carromStage" to player.carromHighestStage.coerceIn(1, 100).toLong(),
-                    "poolStage" to player.poolHighestStage.coerceIn(1, 100).toLong(),
                     "equippedCueId" to player.equippedCueId.take(64),
                     "equippedStrikerId" to player.equippedStrikerId.take(64),
                     "equippedTableId" to player.equippedTableId.take(64),
                     "playerCode" to player.playerCode.take(16),
-                    "rankTier" to tier,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 docRef.update(updatePayload).await()
             }
 
-            // Update public non-PII leaderboard entry
+            // Update public non-PII leaderboard entry (economy/rating fields are server-locked)
             val lbRef = db.collection("leaderboard").document(uid)
-            val lbPayload = mapOf(
-                "userId" to uid,
-                "username" to safeName,
-                "countryCode" to player.countryCode.take(8),
-                "avatarId" to player.avatarId.take(64),
-                "level" to player.level.coerceIn(1, 500).toLong(),
-                "wins" to player.wins.coerceIn(0, 1_000_000).toLong(),
-                "losses" to player.losses.coerceIn(0, 1_000_000).toLong(),
-                "rating" to player.rating.coerceIn(0, 100_000).toLong(),
-                "rankTier" to tier,
-                "publicVisible" to true,
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            lbRef.set(lbPayload).await()
+            val lbSnap = lbRef.get().await()
+            if (!lbSnap.exists()) {
+                val lbCreate = mapOf(
+                    "userId" to uid,
+                    "username" to safeName,
+                    "countryCode" to player.countryCode.take(8),
+                    "avatarId" to player.avatarId.take(64),
+                    "level" to 1L,
+                    "wins" to 0L,
+                    "losses" to 0L,
+                    "rating" to 1000L,
+                    "rankTier" to "BRONZE",
+                    "publicVisible" to true,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                lbRef.set(lbCreate).await()
+            } else {
+                val lbUpdate = mapOf(
+                    "username" to safeName,
+                    "countryCode" to player.countryCode.take(8),
+                    "avatarId" to player.avatarId.take(64),
+                    "publicVisible" to true,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                lbRef.update(lbUpdate).await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

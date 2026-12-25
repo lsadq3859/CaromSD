@@ -80,6 +80,7 @@ import com.example.game.billiards.PoolShotCommand
 import com.example.game.billiards.ReplayFrame
 import com.example.data.catalog.GameCatalog
 import com.example.ui.AppUiState
+import com.example.ui.components.InMatchSettingsOverlay
 import com.example.ui.components.LuxuryBackground
 import com.example.ui.components.LuxuryCard
 import com.example.ui.components.PowerGaugeBar
@@ -122,7 +123,10 @@ fun BilliardsGameScreen(
     onSubmitOnlineShot: ((shotPayload: String, winnerUid: String?) -> Unit)? = null,
     onSaveHighlight: ((gameMode: String, title: String, summary: String) -> Unit)? = null,
     onDoubleWinAd: ((bonusCoins: Long, matchId: String, onRewarded: () -> Unit) -> Unit)? = null,
-    onResultExit: (() -> Unit)? = null
+    onResultExit: (() -> Unit)? = null,
+    onAudioChange: ((sfxEnabled: Boolean?, sfxVolume: Float?, musicEnabled: Boolean?, musicVolume: Float?, vibrationEnabled: Boolean?) -> Unit)? = null,
+    onAimGuideChange: ((Boolean) -> Unit)? = null,
+    onCameraSensitivityChange: ((Float) -> Unit)? = null
 ) {
     var paused by remember { mutableStateOf(false) }
     var showChat by remember { mutableStateOf(false) }
@@ -458,7 +462,7 @@ fun BilliardsGameScreen(
                                             change.consume()
                                             val pull = origin - pos
                                             val len = hypot(pull.x, pull.y)
-                                            if (len > 10f) {
+                                            if (len > 6f) {
                                                 // Compensate pull vector by current yaw so aiming always feels natural without camera altering shots
                                                 val rad = (-cam.yaw * kotlin.math.PI / 180.0).toFloat()
                                                 val rotPx = pull.x * cos(rad) - pull.y * sin(rad)
@@ -859,8 +863,35 @@ fun BilliardsGameScreen(
         }
 
         if (paused && !board.gameOver) {
-            MatchPauseOverlay(
+            InMatchSettingsOverlay(
+                title = strings.pause,
                 strings = strings,
+                sfxEnabled = appState.player.sfxEnabled,
+                sfxVolume = appState.player.sfxVolume,
+                musicEnabled = appState.player.musicEnabled,
+                musicVolume = appState.player.musicVolume,
+                vibrationEnabled = appState.player.vibrationEnabled,
+                aimGuideEnabled = appState.player.aimGuideEnabled,
+                cameraSensitivity = appState.player.cameraSensitivity,
+                onSfxChange = { enabled, vol ->
+                    sound.sfxEnabled = enabled
+                    sound.sfxVolume = vol
+                    onAudioChange?.invoke(enabled, vol, null, null, null)
+                },
+                onMusicChange = { enabled, vol ->
+                    sound.updateMusicState(enabled, vol)
+                    onAudioChange?.invoke(null, null, enabled, vol, null)
+                },
+                onVibrationChange = { enabled ->
+                    sound.vibrationEnabled = enabled
+                    onAudioChange?.invoke(null, null, null, null, enabled)
+                },
+                onAimGuideChange = onAimGuideChange,
+                onCameraSensitivityChange = onCameraSensitivityChange,
+                onResetCamera = {
+                    cameraRig.reset()
+                    sound.playCameraWhoosh()
+                },
                 onResume = { paused = false },
                 onRestart = {
                     board = BilliardsPhysicsEngine.createInitialBoard(config.poolMode)

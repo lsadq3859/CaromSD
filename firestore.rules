@@ -169,12 +169,30 @@ service cloud.firestore {
         incoming().userId == request.auth.uid &&
         incoming().keys().hasAll(['userId', 'username', 'level', 'xp', 'coins', 'gems', 'wins', 'losses', 'rankTier', 'createdAt', 'updatedAt']) &&
         incoming().keys().hasOnly(['userId', 'username', 'countryCode', 'avatarId', 'frameId', 'level', 'xp', 'coins', 'gems', 'wins', 'losses', 'carromStage', 'poolStage', 'equippedCueId', 'equippedStrikerId', 'equippedTableId', 'playerCode', 'rankTier', 'createdAt', 'updatedAt']) &&
-        isValidPlayerProfile(incoming());
+        isValidPlayerProfile(incoming()) &&
+        incoming().level == 1 &&
+        incoming().xp == 0 &&
+        incoming().coins == 0 &&
+        incoming().gems == 0 &&
+        incoming().wins == 0 &&
+        incoming().losses == 0 &&
+        incoming().rankTier == 'BRONZE' &&
+        (!('carromStage' in incoming()) || incoming().carromStage == 1) &&
+        (!('poolStage' in incoming()) || incoming().poolStage == 1);
       allow update: if isValidId(userId) && isOwner(userId) &&
         isValidPlayerProfile(incoming()) &&
         incoming().userId == existing().userId &&
         incoming().createdAt == existing().createdAt &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['username', 'countryCode', 'avatarId', 'frameId', 'level', 'xp', 'coins', 'gems', 'wins', 'losses', 'carromStage', 'poolStage', 'equippedCueId', 'equippedStrikerId', 'equippedTableId', 'playerCode', 'rankTier', 'updatedAt']);
+        incoming().level == existing().level &&
+        incoming().xp == existing().xp &&
+        incoming().coins == existing().coins &&
+        incoming().gems == existing().gems &&
+        incoming().wins == existing().wins &&
+        incoming().losses == existing().losses &&
+        incoming().rankTier == existing().rankTier &&
+        incoming().get('carromStage', 1) == existing().get('carromStage', 1) &&
+        incoming().get('poolStage', 1) == existing().get('poolStage', 1) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['username', 'countryCode', 'avatarId', 'frameId', 'equippedCueId', 'equippedStrikerId', 'equippedTableId', 'playerCode', 'updatedAt']);
       allow delete: if isValidId(userId) && isOwner(userId);
 
       // Owner's friends list
@@ -227,11 +245,21 @@ service cloud.firestore {
         incoming().userId == request.auth.uid &&
         incoming().keys().hasAll(['userId', 'username', 'level', 'wins', 'losses', 'rating', 'rankTier', 'publicVisible', 'updatedAt']) &&
         incoming().keys().hasOnly(['userId', 'username', 'countryCode', 'avatarId', 'level', 'wins', 'losses', 'rating', 'rankTier', 'publicVisible', 'updatedAt']) &&
-        isValidLeaderboardEntry(incoming());
+        isValidLeaderboardEntry(incoming()) &&
+        incoming().level == 1 &&
+        incoming().wins == 0 &&
+        incoming().losses == 0 &&
+        incoming().rating == 1000 &&
+        incoming().rankTier == 'BRONZE';
       allow update: if isValidId(userId) && isOwner(userId) &&
         isValidLeaderboardEntry(incoming()) &&
         incoming().userId == existing().userId &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['username', 'countryCode', 'avatarId', 'level', 'wins', 'losses', 'rating', 'rankTier', 'publicVisible', 'updatedAt']);
+        incoming().level == existing().level &&
+        incoming().wins == existing().wins &&
+        incoming().losses == existing().losses &&
+        incoming().rating == existing().rating &&
+        incoming().rankTier == existing().rankTier &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['username', 'countryCode', 'avatarId', 'publicVisible', 'updatedAt']);
       allow delete: if isValidId(userId) && isOwner(userId);
     }
 

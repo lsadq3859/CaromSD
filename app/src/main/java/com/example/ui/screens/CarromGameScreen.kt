@@ -11,6 +11,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -35,8 +37,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -86,6 +86,7 @@ import com.example.game.carrom.POCKET_RADIUS
 import com.example.game.carrom.STRIKER_RADIUS
 import com.example.ui.AppUiState
 import com.example.ui.components.GoldenActionButton
+import com.example.ui.components.InMatchSettingsOverlay
 import com.example.ui.components.LuxuryBackground
 import com.example.ui.components.LuxuryCard
 import com.example.ui.components.PowerGaugeBar
@@ -128,7 +129,10 @@ fun CarromGameScreen(
     onNextStage: ((LaunchMatchConfig) -> Unit)? = null,
     onSubmitOnlineShot: ((shotPayload: String, winnerUid: String?) -> Unit)? = null,
     onDoubleWinAd: ((bonusCoins: Long, matchId: String, onRewarded: () -> Unit) -> Unit)? = null,
-    onResultExit: (() -> Unit)? = null
+    onResultExit: (() -> Unit)? = null,
+    onAudioChange: ((sfxEnabled: Boolean?, sfxVolume: Float?, musicEnabled: Boolean?, musicVolume: Float?, vibrationEnabled: Boolean?) -> Unit)? = null,
+    onAimGuideChange: ((Boolean) -> Unit)? = null,
+    onCameraSensitivityChange: ((Float) -> Unit)? = null
 ) {
     var paused by remember { mutableStateOf(false) }
     var showChat by remember { mutableStateOf(false) }
@@ -437,7 +441,7 @@ fun CarromGameScreen(
                                             dragCurrent = pos
                                             val pull = origin - pos
                                             val len = hypot(pull.x, pull.y)
-                                            if (len > 10f) {
+                                            if (len > 6f) {
                                                 // Compensate pull vector visually by current camera yaw so shot stays intuitive without altering physics
                                                 val rad = (-cam.yaw * PI / 180.0).toFloat()
                                                 val worldDx = pull.x * cos(rad) - pull.y * sin(rad)
@@ -745,28 +749,70 @@ fun CarromGameScreen(
                     fontFamily = CairoFont,
                     fontSize = 11.sp
                 )
-                Box(
+                val sliderEnabled = board.isPlayerTurn && !board.isMoving && !board.gameOver
+                BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxWidth(0.86f)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(ArenaPanelDark.copy(alpha = 0.9f))
-                        .border(1.5.dp, GoldPrimary, RoundedCornerShape(18.dp))
-                        .padding(horizontal = 12.dp)
-                ) {
-                    Slider(
-                        value = board.strikerBaselineT,
-                        onValueChange = { t ->
-                            if (board.isPlayerTurn && !board.isMoving && !board.gameOver) {
-                                board = CarromPhysicsEngine.placeStrikerOnBaseline(board, t)
+                        .height(48.dp)
+                        .pointerInput(sliderEnabled) {
+                            if (!sliderEnabled) return@pointerInput
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                down.consume()
+                                val w = size.width.toFloat().coerceAtLeast(1f)
+                                val t0 = (down.position.x / w).coerceIn(0f, 1f)
+                                sound.playSliderTick((t0 * 2f - 1f).coerceIn(-1f, 1f))
+                                board = CarromPhysicsEngine.placeStrikerOnBaseline(board, t0)
+                                do {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.pressed }
+                                    if (change != null) {
+                                        change.consume()
+                                        val t = (change.position.x / w).coerceIn(0f, 1f)
+                                        sound.playSliderTick((t * 2f - 1f).coerceIn(-1f, 1f))
+                                        board = CarromPhysicsEngine.placeStrikerOnBaseline(board, t)
+                                    }
+                                } while (event.changes.any { it.pressed })
                             }
-                        },
-                        enabled = board.isPlayerTurn && !board.isMoving && !board.gameOver,
-                        colors = SliderDefaults.colors(
-                            thumbColor = GoldBright,
-                            activeTrackColor = GoldPrimary,
-                            inactiveTrackColor = ArenaPanelMid
-                        ),
-                        modifier = Modifier.testTag("carrom_baseline_slider")
+                        }
+                        .testTag("carrom_baseline_slider"),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    val knobSize = 36.dp
+                    val travel = (maxWidth - knobSize).coerceAtLeast(1.dp)
+                    val clampedT = board.strikerBaselineT.coerceIn(0f, 1f)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(26.dp)
+                            .align(Alignment.Center)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(ArenaPanelDark.copy(alpha = 0.92f))
+                            .border(1.5.dp, GoldPrimary, RoundedCornerShape(13.dp))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(clampedT.coerceAtLeast(0.02f))
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(GoldDeep.copy(alpha = 0.55f), GoldPrimary.copy(alpha = 0.85f))
+                                    )
+                                )
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .offset(x = travel * clampedT)
+                            .size(knobSize)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.radialGradient(
+                                    if (board.strikerValidPos) listOf(GoldBright, GoldPrimary, GoldDeep)
+                                    else listOf(Color(0xFFFF8A80), RubyRed, RubyDeep)
+                                )
+                            )
+                            .border(2.dp, IvoryText, CircleShape)
                     )
                 }
             }
@@ -814,10 +860,37 @@ fun CarromGameScreen(
             }
         }
 
-        // Pause Overlay
+        // In-Match Settings & Pause Overlay (preserves turn, board, scores, and camera)
         if (paused && !board.gameOver) {
-            MatchPauseOverlay(
+            InMatchSettingsOverlay(
+                title = strings.pause,
                 strings = strings,
+                sfxEnabled = appState.player.sfxEnabled,
+                sfxVolume = appState.player.sfxVolume,
+                musicEnabled = appState.player.musicEnabled,
+                musicVolume = appState.player.musicVolume,
+                vibrationEnabled = appState.player.vibrationEnabled,
+                aimGuideEnabled = appState.player.aimGuideEnabled,
+                cameraSensitivity = appState.player.cameraSensitivity,
+                onSfxChange = { enabled, vol ->
+                    sound.sfxEnabled = enabled
+                    sound.sfxVolume = vol
+                    onAudioChange?.invoke(enabled, vol, null, null, null)
+                },
+                onMusicChange = { enabled, vol ->
+                    sound.updateMusicState(enabled, vol)
+                    onAudioChange?.invoke(null, null, enabled, vol, null)
+                },
+                onVibrationChange = { enabled ->
+                    sound.vibrationEnabled = enabled
+                    onAudioChange?.invoke(null, null, null, null, enabled)
+                },
+                onAimGuideChange = onAimGuideChange,
+                onCameraSensitivityChange = onCameraSensitivityChange,
+                onResetCamera = {
+                    cameraRig.reset()
+                    sound.playCameraWhoosh()
+                },
                 onResume = { paused = false },
                 onRestart = {
                     board = CarromPhysicsEngine.createInitialBoard(config.carromMode)

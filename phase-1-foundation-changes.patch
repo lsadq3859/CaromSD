@@ -1,0 +1,2146 @@
+--- a/app/src/main/java/com/example/core/audio/SoundManager.kt
++++ b/app/src/main/java/com/example/core/audio/SoundManager.kt
+@@ -4,6 +4,7 @@
+ import android.media.AudioAttributes
+ import android.media.AudioFormat
+ import android.media.AudioTrack
++import android.media.SoundPool
+ import android.os.Build
+ import android.os.VibrationEffect
+ import android.os.Vibrator
+@@ -15,17 +16,21 @@
+ import kotlinx.coroutines.delay
+ import kotlinx.coroutines.isActive
+ import kotlinx.coroutines.launch
++import java.io.File
++import java.io.FileOutputStream
++import java.nio.ByteBuffer
++import java.nio.ByteOrder
+ import kotlin.math.PI
+ import kotlin.math.exp
+ import kotlin.math.sin
+ import kotlin.random.Random
+ 
+ /**
+- * Multi-layered Spatial Stereo Audio & Haptic Feedback Engine.
+- * - Multiple harmonic variations per impact type (no repetitive single click).
+- * - True Stereo Left/Right panning (`pan` in -1f..1f) + camera-distance attenuation (`distanceFactor`).
+- * - Independent Music, SFX, and Environmental Salon Ambient audio channels.
+- * - Impact-scaled haptic vibration.
++ * Low-latency Spatial Stereo Audio & Haptic Feedback Engine.
++ * - Uses Android SoundPool with pre-rendered WAV buffers cached in cacheDir
++ *   for zero-allocation, non-blocking SFX playback during rapid collisions & striker drags.
++ * - Retains stereo Left/Right panning (`pan` in -1f..1f) + camera-distance attenuation.
++ * - Separate Music, SFX, Salon Ambient, and Vibration controls synced live from Room settings.
+  */
+ class SoundManager(private val context: Context) {
+ 
+@@ -42,17 +47,159 @@
+     @Volatile var vibrationEnabled: Boolean = true
+ 
+     private val sampleRate = 22050
++    private var soundPool: SoundPool? = null
++    @Volatile private var poolReady: Boolean = false
++
++    // Loaded SoundPool sample IDs (0 = unavailable)
++    @Volatile private var clickId = 0
++    @Volatile private var sliderTickId = 0
++    @Volatile private var whooshId = 0
++    @Volatile private var pocketId = 0
++    private val cueIds = IntArray(3)
++    private val ballIds = IntArray(4)
++    private val carromIds = IntArray(4)
++    private val cushionIds = IntArray(3)
++
+     private var ballVariantIdx = 0
+     private var carromVariantIdx = 0
+     private var cueVariantIdx = 0
+     private var cushionVariantIdx = 0
+ 
+-    // Harmonic variation profiles to avoid repetitive single-sample impacts
++    // Per-channel throttles preventing audio saturation during multi-disc breaks & fast drags
++    @Volatile private var lastSliderTickMs = 0L
++    @Volatile private var lastCollisionMs = 0L
++    @Volatile private var lastClackMs = 0L
++    @Volatile private var lastCushionMs = 0L
++
+     private val ballFreqProfiles = listOf(2150.0 to 3420.0, 2240.0 to 3560.0, 2060.0 to 3290.0, 2320.0 to 3680.0)
+     private val carromFreqProfiles = listOf(1120.0 to 1840.0, 1040.0 to 1710.0, 1210.0 to 1980.0, 980.0 to 1640.0)
+     private val cueBodyFreqs = listOf(260.0, 240.0, 285.0)
+     private val cushionFreqs = listOf(180.0, 165.0, 198.0)
+ 
++    init {
++        initSoundPoolAsync()
++    }
++
++    private fun initSoundPoolAsync() {
++        scope.launch {
++            try {
++                val attrs = AudioAttributes.Builder()
++                    .setUsage(AudioAttributes.USAGE_GAME)
++                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
++                    .build()
++                val pool = SoundPool.Builder()
++                    .setMaxStreams(10)
++                    .setAudioAttributes(attrs)
++                    .build()
++                soundPool = pool
++
++                val cacheDir = File(context.cacheDir, "sfx_pool").apply { mkdirs() }
++
++                clickId = loadSample(pool, File(cacheDir, "click.wav")) {
++                    synthesizeTone(660.0, 920.0, 0.045, 34.0, 0.72f)
++                }
++                sliderTickId = loadSample(pool, File(cacheDir, "tick.wav")) {
++                    synthesizeTone(980.0, 1220.0, 0.022, 68.0, 0.42f)
++                }
++                whooshId = loadSample(pool, File(cacheDir, "whoosh.wav")) {
++                    synthesizeFilteredNoise(0.085, 22.0, 0.55f)
++                }
++                pocketId = loadSample(pool, File(cacheDir, "pocket.wav")) {
++                    synthesizePocketDrop()
++                }
++                cueBodyFreqs.forEachIndexed { idx, freq ->
++                    cueIds[idx] = loadSample(pool, File(cacheDir, "cue_$idx.wav")) {
++                        synthesizeCueHit(freq)
++                    }
++                }
++                ballFreqProfiles.forEachIndexed { idx, (f1, f2) ->
++                    ballIds[idx] = loadSample(pool, File(cacheDir, "ball_$idx.wav")) {
++                        synthesizeBallCollision(f1, f2)
++                    }
++                }
++                carromFreqProfiles.forEachIndexed { idx, (f1, f2) ->
++                    carromIds[idx] = loadSample(pool, File(cacheDir, "carrom_$idx.wav")) {
++                        synthesizeCarromClack(f1, f2)
++                    }
++                }
++                cushionFreqs.forEachIndexed { idx, freq ->
++                    cushionIds[idx] = loadSample(pool, File(cacheDir, "cushion_$idx.wav")) {
++                        synthesizeTone(freq, freq * 0.42, 0.072, 42.0, 0.78f)
++                    }
++                }
++                poolReady = true
++            } catch (_: Exception) {
++                // Safe no-op in headless JVM / Robolectric containers without native AudioFlinger
++                poolReady = false
++            }
++        }
++    }
++
++    private fun loadSample(pool: SoundPool, file: File, generator: () -> ShortArray): Int {
++        if (!file.exists() || file.length() <= 44L) {
++            writeWavMono16(file, generator())
++        }
++        return pool.load(file.absolutePath, 1)
++    }
++
++    private fun writeWavMono16(file: File, samples: ShortArray) {
++        val dataSize = samples.size * 2
++        val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
++            put("RIFF".toByteArray(Charsets.US_ASCII))
++            putInt(36 + dataSize)
++            put("WAVE".toByteArray(Charsets.US_ASCII))
++            put("fmt ".toByteArray(Charsets.US_ASCII))
++            putInt(16) // PCM chunk size
++            putShort(1) // PCM format
++            putShort(1) // Mono
++            putInt(sampleRate)
++            putInt(sampleRate * 2) // Byte rate
++            putShort(2) // Block align
++            putShort(16) // Bits per sample
++            put("data".toByteArray(Charsets.US_ASCII))
++            putInt(dataSize)
++        }.array()
++
++        val pcmBytes = ByteBuffer.allocate(dataSize).order(ByteOrder.LITTLE_ENDIAN)
++        for (s in samples) pcmBytes.putShort(s)
++
++        FileOutputStream(file).use { out ->
++            out.write(header)
++            out.write(pcmBytes.array())
++        }
++    }
++
++    private fun playPool(sampleId: Int, volume: Float, pan: Float, rate: Float = 1f) {
++        val pool = soundPool ?: return
++        if (!poolReady || sampleId == 0 || !sfxEnabled) return
++        val v = volume.coerceIn(0f, 1f)
++        if (v < 0.01f) return
++        val clampedPan = pan.coerceIn(-1f, 1f)
++        val left = (v * ((1f - clampedPan) * 0.5f + 0.35f)).coerceIn(0f, 1f)
++        val right = (v * ((1f + clampedPan) * 0.5f + 0.35f)).coerceIn(0f, 1f)
++        try {
++            pool.play(sampleId, left, right, 1, 0, rate.coerceIn(0.85f, 1.18f))
++        } catch (_: Exception) {
++            // Ignore transient pool errors during teardown
++        }
++    }
++
++    fun syncSettings(
++        musicEnabled: Boolean,
++        musicVolume: Float,
++        sfxEnabled: Boolean,
++        sfxVolume: Float,
++        vibrationEnabled: Boolean,
++        ambientEnabled: Boolean = this.ambientEnabled,
++        ambientVolume: Float = this.ambientVolume
++    ) {
++        this.sfxEnabled = sfxEnabled
++        this.sfxVolume = sfxVolume.coerceIn(0f, 1f)
++        this.vibrationEnabled = vibrationEnabled
++        updateMusicState(musicEnabled, musicVolume)
++        updateAmbientSalonState(ambientEnabled, ambientVolume)
++    }
++
+     fun startAmbientMusic() {
+         if (musicJob?.isActive == true || !musicEnabled) return
+         musicJob = scope.launch {
+@@ -78,13 +225,13 @@
+     fun updateMusicState(enabled: Boolean, volume: Float) {
+         musicEnabled = enabled
+         musicVolume = volume.coerceIn(0f, 1f)
+-        if (enabled && volume > 0.01f) startAmbientMusic() else stopAmbientMusic()
++        if (enabled && musicVolume > 0.01f) startAmbientMusic() else stopAmbientMusic()
+     }
+ 
+     fun updateAmbientSalonState(enabled: Boolean, volume: Float) {
+         ambientEnabled = enabled
+         ambientVolume = volume.coerceIn(0f, 1f)
+-        if (enabled && volume > 0.01f) startSalonAmbience() else stopSalonAmbience()
++        if (enabled && ambientVolume > 0.01f) startSalonAmbience() else stopSalonAmbience()
+     }
+ 
+     private fun startSalonAmbience() {
+@@ -108,112 +255,70 @@
+ 
+     fun playButtonClick() {
+         if (!sfxEnabled) return
+-        vibrate(12L, 55)
+-        scope.launch {
+-            val pcm = synthesizeTone(660.0, 920.0, 0.05, 30.0, sfxVolume * 0.22f)
+-            playStereoPcm(pcm, pan = 0f)
+-        }
++        vibrate(10L, 50)
++        playPool(clickId, sfxVolume * 0.45f, 0f)
++    }
++
++    /** Ultra-lightweight throttled tick for striker baseline dragging (zero lag). */
++    fun playSliderTick(pan: Float = 0f) {
++        if (!sfxEnabled) return
++        val now = System.currentTimeMillis()
++        if (now - lastSliderTickMs < 48L) return
++        lastSliderTickMs = now
++        vibrate(6L, 32)
++        playPool(sliderTickId, sfxVolume * 0.26f, pan, rate = 0.96f + Random.nextFloat() * 0.08f)
+     }
+ 
+     fun playCameraWhoosh() {
+         if (!sfxEnabled) return
+-        scope.launch {
+-            val pcm = synthesizeFilteredNoise(duration = 0.085, decay = 22.0, volume = sfxVolume * 0.14f)
+-            playStereoPcm(pcm, pan = 0f)
+-        }
++        playPool(whooshId, sfxVolume * 0.34f, 0f)
+     }
+ 
+     fun playCueHit(power: Float, pan: Float = 0f, distanceFactor: Float = 1f) {
+         if (!sfxEnabled) return
+         val p = (power.coerceIn(0.15f, 1f) * distanceFactor.coerceIn(0.45f, 1.25f)).coerceIn(0.12f, 1f)
+-        vibrate((12L + (p * 28).toLong()), (85 + (p * 145).toInt()).coerceAtMost(255))
+-        val bodyFreq = cueBodyFreqs[cueVariantIdx++ % cueBodyFreqs.size]
+-        scope.launch {
+-            val n = (sampleRate * 0.095).toInt()
+-            val out = ShortArray(n)
+-            for (i in 0 until n) {
+-                val t = i.toDouble() / sampleRate
+-                val env = exp(-t * 46.0)
+-                val body = sin(2.0 * PI * (bodyFreq - 120.0 * t * 10.0) * t)
+-                val snap = (Random.nextDouble() * 2.0 - 1.0) * exp(-t * 138.0) * 0.62
+-                val s = ((body * 0.72 + snap) * env * p * sfxVolume * 0.65).coerceIn(-1.0, 1.0)
+-                out[i] = (s * Short.MAX_VALUE).toInt().toShort()
+-            }
+-            playStereoPcm(out, pan = pan)
+-        }
++        vibrate((12L + (p * 26).toLong()), (80 + (p * 145).toInt()).coerceAtMost(255))
++        val id = cueIds[cueVariantIdx++ % cueIds.size]
++        playPool(id, p * sfxVolume * 0.92f, pan, rate = 0.96f + Random.nextFloat() * 0.08f)
+     }
+ 
+     fun playBallCollision(intensity: Float = 0.6f, pan: Float = 0f, distanceFactor: Float = 1f) {
+         if (!sfxEnabled) return
++        val now = System.currentTimeMillis()
++        if (now - lastCollisionMs < 18L) return
++        lastCollisionMs = now
+         val p = (intensity.coerceIn(0.15f, 1f) * distanceFactor.coerceIn(0.45f, 1.25f)).coerceIn(0.1f, 1f)
+-        if (p > 0.42f) vibrate(10L, (72 * p).toInt().coerceIn(40, 185))
+-        val (f1, f2) = ballFreqProfiles[ballVariantIdx++ % ballFreqProfiles.size]
+-        val jitter = 0.97 + Random.nextDouble() * 0.06
+-        scope.launch {
+-            val n = (sampleRate * 0.05).toInt()
+-            val out = ShortArray(n)
+-            for (i in 0 until n) {
+-                val t = i.toDouble() / sampleRate
+-                val env = exp(-t * 118.0)
+-                val ping = sin(2.0 * PI * (f1 * jitter) * t) * 0.58 +
+-                    sin(2.0 * PI * (f2 * jitter) * t) * 0.34 +
+-                    (Random.nextDouble() * 2.0 - 1.0) * exp(-t * 280.0) * 0.25
+-                val s = (ping * env * p * sfxVolume * 0.52).coerceIn(-1.0, 1.0)
+-                out[i] = (s * Short.MAX_VALUE).toInt().toShort()
+-            }
+-            playStereoPcm(out, pan = pan)
+-        }
++        if (p > 0.45f) vibrate(9L, (68 * p).toInt().coerceIn(36, 175))
++        val id = ballIds[ballVariantIdx++ % ballIds.size]
++        playPool(id, p * sfxVolume * 0.85f, pan, rate = 0.95f + Random.nextFloat() * 0.10f)
+     }
+ 
+     fun playCarromClack(intensity: Float = 0.7f, pan: Float = 0f, distanceFactor: Float = 1f) {
+         if (!sfxEnabled) return
++        val now = System.currentTimeMillis()
++        if (now - lastClackMs < 18L) return
++        lastClackMs = now
+         val p = (intensity.coerceIn(0.15f, 1f) * distanceFactor.coerceIn(0.45f, 1.25f)).coerceIn(0.1f, 1f)
+-        if (p > 0.45f) vibrate(8L, (58 * p).toInt().coerceIn(35, 150))
+-        val (f1, f2) = carromFreqProfiles[carromVariantIdx++ % carromFreqProfiles.size]
+-        val jitter = 0.96 + Random.nextDouble() * 0.08
+-        scope.launch {
+-            val n = (sampleRate * 0.065).toInt()
+-            val out = ShortArray(n)
+-            for (i in 0 until n) {
+-                val t = i.toDouble() / sampleRate
+-                val env = exp(-t * 88.0)
+-                val wood = sin(2.0 * PI * (f1 * jitter) * t) * 0.62 +
+-                    sin(2.0 * PI * (f2 * jitter) * t) * 0.28 +
+-                    (Random.nextDouble() * 2.0 - 1.0) * exp(-t * 210.0) * 0.22
+-                val s = (wood * env * p * sfxVolume * 0.52).coerceIn(-1.0, 1.0)
+-                out[i] = (s * Short.MAX_VALUE).toInt().toShort()
+-            }
+-            playStereoPcm(out, pan = pan)
+-        }
++        if (p > 0.48f) vibrate(8L, (56 * p).toInt().coerceIn(35, 145))
++        val id = carromIds[carromVariantIdx++ % carromIds.size]
++        playPool(id, p * sfxVolume * 0.88f, pan, rate = 0.94f + Random.nextFloat() * 0.12f)
+     }
+ 
+     fun playCushionBounce(intensity: Float = 0.5f, pan: Float = 0f, distanceFactor: Float = 1f) {
+         if (!sfxEnabled) return
++        val now = System.currentTimeMillis()
++        if (now - lastCushionMs < 24L) return
++        lastCushionMs = now
+         val p = (intensity.coerceIn(0.12f, 1f) * distanceFactor.coerceIn(0.45f, 1.2f)).coerceIn(0.1f, 1f)
+-        val base = cushionFreqs[cushionVariantIdx++ % cushionFreqs.size]
+-        scope.launch {
+-            val pcm = synthesizeTone(base, base * 0.42, 0.075, 40.0, p * sfxVolume * 0.40f)
+-            playStereoPcm(pcm, pan = pan)
+-        }
++        val id = cushionIds[cushionVariantIdx++ % cushionIds.size]
++        playPool(id, p * sfxVolume * 0.72f, pan, rate = 0.95f + Random.nextFloat() * 0.10f)
+     }
+ 
+     fun playPocketDrop(pan: Float = 0f, distanceFactor: Float = 1f) {
+         if (!sfxEnabled) return
+-        vibrate(28L, 145)
+-        scope.launch {
+-            val n = (sampleRate * 0.24).toInt()
+-            val out = ShortArray(n)
+-            val vol = (sfxVolume * 0.52f * distanceFactor.coerceIn(0.55f, 1.2f)).coerceIn(0f, 0.8f)
+-            for (i in 0 until n) {
+-                val t = i.toDouble() / sampleRate
+-                val drop = sin(2.0 * PI * (390.0 - 230.0 * t * 3.4) * t) * exp(-t * 14.0)
+-                val rattle = (Random.nextDouble() * 2.0 - 1.0) * exp(-t * 36.0) * 0.22
+-                val chime = sin(2.0 * PI * 880.0 * t) * exp(-t * 10.0) * 0.34
+-                val s = ((drop * 0.62 + rattle + chime) * vol).coerceIn(-1.0, 1.0)
+-                out[i] = (s * Short.MAX_VALUE).toInt().toShort()
+-            }
+-            playStereoPcm(out, pan = pan)
+-        }
++        vibrate(26L, 140)
++        val vol = (sfxVolume * 0.85f * distanceFactor.coerceIn(0.55f, 1.2f)).coerceIn(0f, 1f)
++        playPool(pocketId, vol, pan)
+     }
+ 
+     fun playVictoryFanfare() {
+@@ -251,6 +356,64 @@
+         }
+     }
+ 
++    private fun synthesizeCueHit(bodyFreq: Double): ShortArray {
++        val n = (sampleRate * 0.09).toInt()
++        val out = ShortArray(n)
++        for (i in 0 until n) {
++            val t = i.toDouble() / sampleRate
++            val env = exp(-t * 46.0)
++            val body = sin(2.0 * PI * (bodyFreq - 120.0 * t * 10.0) * t)
++            val snap = (Random.nextDouble() * 2.0 - 1.0) * exp(-t * 138.0) * 0.62
++            val s = ((body * 0.72 + snap) * env * 0.85).coerceIn(-1.0, 1.0)
++            out[i] = (s * Short.MAX_VALUE).toInt().toShort()
++        }
++        return out
++    }
++
++    private fun synthesizeBallCollision(f1: Double, f2: Double): ShortArray {
++        val n = (sampleRate * 0.048).toInt()
++        val out = ShortArray(n)
++        for (i in 0 until n) {
++            val t = i.toDouble() / sampleRate
++            val env = exp(-t * 118.0)
++            val ping = sin(2.0 * PI * f1 * t) * 0.58 +
++                sin(2.0 * PI * f2 * t) * 0.34 +
++                (Random.nextDouble() * 2.0 - 1.0) * exp(-t * 280.0) * 0.25
++            val s = (ping * env * 0.82).coerceIn(-1.0, 1.0)
++            out[i] = (s * Short.MAX_VALUE).toInt().toShort()
++        }
++        return out
++    }
++
++    private fun synthesizeCarromClack(f1: Double, f2: Double): ShortArray {
++        val n = (sampleRate * 0.06).toInt()
++        val out = ShortArray(n)
++        for (i in 0 until n) {
++            val t = i.toDouble() / sampleRate
++            val env = exp(-t * 88.0)
++            val wood = sin(2.0 * PI * f1 * t) * 0.62 +
++                sin(2.0 * PI * f2 * t) * 0.28 +
++                (Random.nextDouble() * 2.0 - 1.0) * exp(-t * 210.0) * 0.22
++            val s = (wood * env * 0.84).coerceIn(-1.0, 1.0)
++            out[i] = (s * Short.MAX_VALUE).toInt().toShort()
++        }
++        return out
++    }
++
++    private fun synthesizePocketDrop(): ShortArray {
++        val n = (sampleRate * 0.24).toInt()
++        val out = ShortArray(n)
++        for (i in 0 until n) {
++            val t = i.toDouble() / sampleRate
++            val drop = sin(2.0 * PI * (390.0 - 230.0 * t * 3.4) * t) * exp(-t * 14.0)
++            val rattle = (Random.nextDouble() * 2.0 - 1.0) * exp(-t * 36.0) * 0.22
++            val chime = sin(2.0 * PI * 880.0 * t) * exp(-t * 10.0) * 0.34
++            val s = ((drop * 0.62 + rattle + chime) * 0.82).coerceIn(-1.0, 1.0)
++            out[i] = (s * Short.MAX_VALUE).toInt().toShort()
++        }
++        return out
++    }
++
+     private fun synthesizeTone(freqStart: Double, freqEnd: Double, duration: Double, decay: Double, volume: Float): ShortArray {
+         val n = (sampleRate * duration).toInt().coerceAtLeast(1)
+         val out = ShortArray(n)
+@@ -273,7 +436,7 @@
+             val t = i.toDouble() / sampleRate
+             val env = sin((i.toDouble() / n) * PI) * exp(-t * decay * 0.35)
+             val raw = Random.nextDouble() * 2.0 - 1.0
+-            last = last * 0.72 + raw * 0.28 // Smooth low-pass air whoosh
++            last = last * 0.72 + raw * 0.28
+             val s = (last * env * volume).coerceIn(-1.0, 1.0)
+             out[i] = (s * Short.MAX_VALUE).toInt().toShort()
+         }
+@@ -376,5 +539,13 @@
+     fun release() {
+         stopAmbientMusic()
+         stopSalonAmbience()
++        try {
++            soundPool?.release()
++        } catch (_: Exception) {
++            // Ignore teardown errors
++        } finally {
++            soundPool = null
++            poolReady = false
++        }
+     }
+ }
+--- a/app/src/main/java/com/example/ui/screens/carrompool/CarromPoolScreen.kt
++++ b/app/src/main/java/com/example/ui/screens/carrompool/CarromPoolScreen.kt
+@@ -10,8 +10,6 @@
+ import androidx.compose.foundation.clickable
+ import androidx.compose.foundation.gestures.awaitEachGesture
+ import androidx.compose.foundation.gestures.awaitFirstDown
+-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+-import androidx.compose.foundation.gestures.detectTapGestures
+ import androidx.compose.foundation.horizontalScroll
+ import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Box
+@@ -41,8 +39,6 @@
+ import androidx.compose.material.icons.filled.Refresh
+ import androidx.compose.material.icons.filled.Star
+ import androidx.compose.material3.Icon
+-import androidx.compose.material3.Switch
+-import androidx.compose.material3.SwitchDefaults
+ import androidx.compose.material3.Text
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.LaunchedEffect
+@@ -82,6 +78,7 @@
+ import com.example.game.carrompool.CpThemeId
+ import com.example.game.carrompool.CpVisualParticle
+ import com.example.ui.components.GoldenActionButton
++import com.example.ui.components.InMatchSettingsOverlay
+ import com.example.ui.components.LuxuryCard
+ import com.example.ui.theme.ArenaVoid
+ import com.example.ui.theme.CairoFont
+@@ -115,13 +112,21 @@
+     initialDifficulty: AiDifficulty = AiDifficulty.MEDIUM,
+     strings: UiStrings,
+     sound: SoundManager,
++    sfxEnabled: Boolean = true,
++    sfxVolume: Float = 0.8f,
++    musicEnabled: Boolean = true,
++    musicVolume: Float = 0.35f,
++    vibrationEnabled: Boolean = true,
++    initialAimGuideEnabled: Boolean = true,
++    onAudioChange: ((sfxEnabled: Boolean?, sfxVolume: Float?, musicEnabled: Boolean?, musicVolume: Float?, vibrationEnabled: Boolean?) -> Unit)? = null,
++    onAimGuideChange: ((Boolean) -> Unit)? = null,
+     onExit: () -> Unit
+ ) {
+     var themeId by remember { mutableStateOf(initialThemeId) }
+     val theme = CarromPoolThemes.byId(themeId)
+     var difficulty by remember { mutableStateOf(initialDifficulty) }
+     var state by remember { mutableStateOf(CarromPoolEngine.createInitialState(difficulty, theme.id.potLabel)) }
+-    var aimGuideEnabled by remember { mutableStateOf(true) }
++    var aimGuideEnabled by remember(initialAimGuideEnabled) { mutableStateOf(initialAimGuideEnabled) }
+     var showMenu by remember { mutableStateOf(false) }
+     var showChat by remember { mutableStateOf(false) }
+     var activeChatBubble by remember { mutableStateOf<String?>(null) }
+@@ -378,7 +383,7 @@
+                                     c.consume()
+                                     val pull = origin - c.position
+                                     val len = hypot(pull.x, pull.y)
+-                                    if (len > 10f) {
++                                    if (len > 6f) {
+                                         aimAngle = atan2(pull.y, pull.x)
+                                         aimPower = (len / (size.width * 0.34f)).coerceIn(0.08f, 1f)
+                                     } else {
+@@ -423,10 +428,10 @@
+                 invalid = !state.strikerValidPos,
+                 onSlide = { t ->
+                     if (state.isPlayerTurn && !state.isMoving && !state.gameOver) {
+-                        val bucket = (t * 10).toInt()
++                        val bucket = (t * 14).toInt()
+                         if (bucket != lastTickBucket) {
+                             lastTickBucket = bucket
+-                            sound.playButtonClick()
++                            sound.playSliderTick((t * 2f - 1f).coerceIn(-1f, 1f))
+                         }
+                         state = CarromPoolEngine.placeStriker(state, t)
+                     }
+@@ -520,161 +525,130 @@
+             }
+         }
+ 
+-        // In-Match Menu + 5-Theme Switcher + Settings + Documented Rules
++        // In-Match Settings + 5-Theme Switcher + Difficulty + Documented Rules
+         if (showMenu && !state.gameOver) {
+-            Box(
+-                modifier = Modifier
+-                    .fillMaxSize()
+-                    .background(Color.Black.copy(alpha = 0.76f))
+-                    .clickable { showMenu = false },
+-                contentAlignment = Alignment.Center
+-            ) {
+-                LuxuryCard(
+-                    modifier = Modifier
+-                        .fillMaxWidth(0.90f)
+-                        .clickable(enabled = false) {}
+-                ) {
+-                    Column(
+-                        modifier = Modifier.padding(18.dp),
+-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+-                        horizontalAlignment = Alignment.CenterHorizontally
++            InMatchSettingsOverlay(
++                title = "CARROM POOL – DISC GAME",
++                strings = strings,
++                sfxEnabled = sfxEnabled,
++                sfxVolume = sfxVolume,
++                musicEnabled = musicEnabled,
++                musicVolume = musicVolume,
++                vibrationEnabled = vibrationEnabled,
++                aimGuideEnabled = aimGuideEnabled,
++                onSfxChange = { enabled, vol ->
++                    sound.sfxEnabled = enabled
++                    sound.sfxVolume = vol
++                    onAudioChange?.invoke(enabled, vol, null, null, null)
++                },
++                onMusicChange = { enabled, vol ->
++                    sound.updateMusicState(enabled, vol)
++                    onAudioChange?.invoke(null, null, enabled, vol, null)
++                },
++                onVibrationChange = { enabled ->
++                    sound.vibrationEnabled = enabled
++                    onAudioChange?.invoke(null, null, null, null, enabled)
++                },
++                onAimGuideChange = { enabled ->
++                    aimGuideEnabled = enabled
++                    onAimGuideChange?.invoke(enabled)
++                },
++                onResume = { showMenu = false },
++                onRestart = {
++                    state = CarromPoolEngine.createInitialState(difficulty, theme.id.potLabel)
++                    trailPoints = emptyList()
++                    particles = emptyList()
++                    showMenu = false
++                },
++                onExit = onExit,
++                extraContent = {
++                    Text(
++                        text = if (strings.isRtl) "اختر ثيم الطاولة (5 ألوان)" else "Select Board Theme (5 Themes)",
++                        color = IvoryText,
++                        fontFamily = CairoFont,
++                        fontWeight = FontWeight.Bold,
++                        fontSize = 13.sp
++                    )
++                    Row(
++                        modifier = Modifier
++                            .fillMaxWidth()
++                            .horizontalScroll(rememberScrollState()),
++                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                     ) {
+-                        Text(
+-                            text = "CARROM POOL – DISC GAME",
+-                            color = GoldBright,
+-                            fontFamily = RajdhaniFont,
+-                            fontWeight = FontWeight.ExtraBold,
+-                            fontSize = 19.sp
+-                        )
+-                        Text(
+-                            text = if (strings.isRtl) "اختر ثيم الطاولة (5 ألوان)" else "Select Board Theme (5 Themes)",
+-                            color = IvoryText,
+-                            fontFamily = CairoFont,
+-                            fontWeight = FontWeight.Bold,
+-                            fontSize = 13.sp
+-                        )
+-                        Row(
+-                            modifier = Modifier
+-                                .fillMaxWidth()
+-                                .horizontalScroll(rememberScrollState()),
+-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+-                        ) {
+-                            CarromPoolThemes.all.forEach { t ->
+-                                val selected = t.id == themeId
+-                                Box(
+-                                    modifier = Modifier
+-                                        .size(width = 58.dp, height = 58.dp)
+-                                        .clip(RoundedCornerShape(14.dp))
+-                                        .background(Brush.verticalGradient(listOf(t.bgTop, t.bgMid)))
+-                                        .border(if (selected) 3.dp else 1.5.dp, if (selected) GoldBright else Color.White.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+-                                        .clickable {
+-                                            themeId = t.id
+-                                            state = state.copy(potLabel = t.id.potLabel)
+-                                            sound.playButtonClick()
+-                                        }
+-                                        .testTag("cp_theme_${t.id.id}"),
+-                                    contentAlignment = Alignment.Center
+-                                ) {
+-                                    Text(
+-                                        text = if (strings.isRtl) t.id.labelAr.split(" ").first() else t.id.name.take(4),
+-                                        color = Color.White,
+-                                        fontFamily = CairoFont,
+-                                        fontWeight = FontWeight.Bold,
+-                                        fontSize = 10.sp,
+-                                        textAlign = TextAlign.Center
++                        CarromPoolThemes.all.forEach { t ->
++                            val selected = t.id == themeId
++                            Box(
++                                modifier = Modifier
++                                    .size(width = 58.dp, height = 58.dp)
++                                    .clip(RoundedCornerShape(14.dp))
++                                    .background(Brush.verticalGradient(listOf(t.bgTop, t.bgMid)))
++                                    .border(
++                                        if (selected) 3.dp else 1.5.dp,
++                                        if (selected) GoldBright else Color.White.copy(alpha = 0.45f),
++                                        RoundedCornerShape(14.dp)
+                                     )
+-                                }
++                                    .clickable {
++                                        themeId = t.id
++                                        state = state.copy(potLabel = t.id.potLabel)
++                                        sound.playButtonClick()
++                                    }
++                                    .testTag("cp_theme_${t.id.id}"),
++                                contentAlignment = Alignment.Center
++                            ) {
++                                Text(
++                                    text = if (strings.isRtl) t.id.labelAr.split(" ").first() else t.id.name.take(4),
++                                    color = Color.White,
++                                    fontFamily = CairoFont,
++                                    fontWeight = FontWeight.Bold,
++                                    fontSize = 10.sp,
++                                    textAlign = TextAlign.Center
++                                )
+                             }
+                         }
++                    }
+ 
+-                        // Difficulty switch
+-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+-                            AiDifficulty.entries.forEach { diff ->
+-                                val active = difficulty == diff
+-                                Box(
+-                                    modifier = Modifier
+-                                        .weight(1f)
+-                                        .height(48.dp)
+-                                        .clip(RoundedCornerShape(10.dp))
+-                                        .background(if (active) GoldPrimary else ArenaVoid)
+-                                        .border(1.dp, GoldPrimary, RoundedCornerShape(10.dp))
+-                                        .clickable {
+-                                            difficulty = diff
+-                                            state = state.copy(difficulty = diff)
+-                                            sound.playButtonClick()
+-                                        },
+-                                    contentAlignment = Alignment.Center
+-                                ) {
+-                                    Text(
+-                                        text = if (strings.isRtl) diff.labelAr else diff.labelEn,
+-                                        color = if (active) ArenaVoid else IvoryText,
+-                                        fontFamily = CairoFont,
+-                                        fontWeight = FontWeight.Bold,
+-                                        fontSize = 11.sp
+-                                    )
+-                                }
++                    // Difficulty switch
++                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
++                        AiDifficulty.entries.forEach { diff ->
++                            val active = difficulty == diff
++                            Box(
++                                modifier = Modifier
++                                    .weight(1f)
++                                    .height(48.dp)
++                                    .clip(RoundedCornerShape(10.dp))
++                                    .background(if (active) GoldPrimary else ArenaVoid)
++                                    .border(1.dp, GoldPrimary, RoundedCornerShape(10.dp))
++                                    .clickable {
++                                        difficulty = diff
++                                        state = state.copy(difficulty = diff)
++                                        sound.playButtonClick()
++                                    },
++                                contentAlignment = Alignment.Center
++                            ) {
++                                Text(
++                                    text = if (strings.isRtl) diff.labelAr else diff.labelEn,
++                                    color = if (active) ArenaVoid else IvoryText,
++                                    fontFamily = CairoFont,
++                                    fontWeight = FontWeight.Bold,
++                                    fontSize = 11.sp
++                                )
+                             }
+                         }
+-
+-                        Row(
+-                            modifier = Modifier.fillMaxWidth(),
+-                            verticalAlignment = Alignment.CenterVertically,
+-                            horizontalArrangement = Arrangement.SpaceBetween
+-                        ) {
+-                            Text(
+-                                text = if (strings.isRtl) "خط إرشاد التصويب" else "Aim Prediction Guide",
+-                                color = IvoryText,
+-                                fontFamily = CairoFont,
+-                                fontWeight = FontWeight.SemiBold,
+-                                fontSize = 13.sp
+-                            )
+-                            Switch(
+-                                checked = aimGuideEnabled,
+-                                onCheckedChange = { aimGuideEnabled = it },
+-                                colors = SwitchDefaults.colors(checkedThumbColor = GoldBright, checkedTrackColor = EmeraldBright)
+-                            )
+-                        }
+-
+-                        Text(
+-                            text = if (strings.isRtl) {
+-                                "القواعد: 9 أبيض (أنت) • 9 أسود (الخصم) • 1 ملكة حمراء (+50 عند تغطيتها بقرصك). وضع محلي مستقل تماماً."
+-                            } else {
+-                                "Rules: 9 White (You) • 9 Black (AI) • 1 Red Queen (+50 on cover). Standalone local sandbox."
+-                            },
+-                            color = IvoryText.copy(alpha = 0.78f),
+-                            fontFamily = CairoFont,
+-                            fontSize = 11.sp,
+-                            textAlign = TextAlign.Center
+-                        )
+-
+-                        GoldenActionButton(
+-                            text = strings.resume,
+-                            isGreen = true,
+-                            modifier = Modifier.fillMaxWidth(),
+-                            testTag = "cp_resume_btn",
+-                            onClick = { showMenu = false }
+-                        )
+-                        GoldenActionButton(
+-                            text = strings.restart,
+-                            leadingIcon = Icons.Default.Refresh,
+-                            modifier = Modifier.fillMaxWidth(),
+-                            testTag = "cp_restart_btn",
+-                            onClick = {
+-                                state = CarromPoolEngine.createInitialState(difficulty, theme.id.potLabel)
+-                                trailPoints = emptyList()
+-                                particles = emptyList()
+-                                showMenu = false
+-                            }
+-                        )
+-                        GoldenActionButton(
+-                            text = strings.exit,
+-                            modifier = Modifier.fillMaxWidth(),
+-                            testTag = "cp_exit_btn",
+-                            onClick = onExit
+-                        )
+                     }
++
++                    Text(
++                        text = if (strings.isRtl) {
++                            "القواعد: 9 أبيض (أنت) • 9 أسود (الخصم) • 1 ملكة حمراء (+50 عند تغطيتها بقرصك). وضع محلي مستقل تماماً."
++                        } else {
++                            "Rules: 9 White (You) • 9 Black (AI) • 1 Red Queen (+50 on cover). Standalone local sandbox."
++                        },
++                        color = IvoryText.copy(alpha = 0.78f),
++                        fontFamily = CairoFont,
++                        fontSize = 11.sp,
++                        textAlign = TextAlign.Center
++                    )
+                 }
+-            }
++            )
+         }
+ 
+         // Local Victory / Defeat Celebration Overlay
+@@ -922,15 +896,19 @@
+                 .border(3.dp, theme.sliderTrim, RoundedCornerShape(17.dp))
+                 .pointerInput(enabled) {
+                     if (!enabled) return@pointerInput
+-                    detectTapGestures { offset ->
+-                        onSlide((offset.x / size.width).coerceIn(0f, 1f))
+-                    }
+-                }
+-                .pointerInput(enabled) {
+-                    if (!enabled) return@pointerInput
+-                    detectHorizontalDragGestures { change, _ ->
+-                        change.consume()
+-                        onSlide((change.position.x / size.width).coerceIn(0f, 1f))
++                    awaitEachGesture {
++                        val down = awaitFirstDown(requireUnconsumed = false)
++                        down.consume()
++                        val w = size.width.toFloat().coerceAtLeast(1f)
++                        onSlide((down.position.x / w).coerceIn(0f, 1f))
++                        do {
++                            val event = awaitPointerEvent()
++                            val change = event.changes.firstOrNull { it.pressed }
++                            if (change != null) {
++                                change.consume()
++                                onSlide((change.position.x / w).coerceIn(0f, 1f))
++                            }
++                        } while (event.changes.any { it.pressed })
+                     }
+                 }
+         )
+--- a/app/src/main/java/com/example/ui/screens/CarromGameScreen.kt
++++ b/app/src/main/java/com/example/ui/screens/CarromGameScreen.kt
+@@ -11,6 +11,7 @@
+ import androidx.compose.foundation.gestures.calculateZoom
+ import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.BoxWithConstraints
+ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.Row
+ import androidx.compose.foundation.layout.Spacer
+@@ -21,6 +22,7 @@
+ import androidx.compose.foundation.layout.fillMaxWidth
+ import androidx.compose.foundation.layout.height
+ import androidx.compose.foundation.layout.navigationBars
++import androidx.compose.foundation.layout.offset
+ import androidx.compose.foundation.layout.padding
+ import androidx.compose.foundation.layout.safeDrawing
+ import androidx.compose.foundation.layout.size
+@@ -35,8 +37,6 @@
+ import androidx.compose.material.icons.filled.Star
+ import androidx.compose.material3.Icon
+ import androidx.compose.material3.IconButton
+-import androidx.compose.material3.Slider
+-import androidx.compose.material3.SliderDefaults
+ import androidx.compose.material3.Text
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.LaunchedEffect
+@@ -86,6 +86,7 @@
+ import com.example.game.carrom.STRIKER_RADIUS
+ import com.example.ui.AppUiState
+ import com.example.ui.components.GoldenActionButton
++import com.example.ui.components.InMatchSettingsOverlay
+ import com.example.ui.components.LuxuryBackground
+ import com.example.ui.components.LuxuryCard
+ import com.example.ui.components.PowerGaugeBar
+@@ -128,7 +129,10 @@
+     onNextStage: ((LaunchMatchConfig) -> Unit)? = null,
+     onSubmitOnlineShot: ((shotPayload: String, winnerUid: String?) -> Unit)? = null,
+     onDoubleWinAd: ((bonusCoins: Long, matchId: String, onRewarded: () -> Unit) -> Unit)? = null,
+-    onResultExit: (() -> Unit)? = null
++    onResultExit: (() -> Unit)? = null,
++    onAudioChange: ((sfxEnabled: Boolean?, sfxVolume: Float?, musicEnabled: Boolean?, musicVolume: Float?, vibrationEnabled: Boolean?) -> Unit)? = null,
++    onAimGuideChange: ((Boolean) -> Unit)? = null,
++    onCameraSensitivityChange: ((Float) -> Unit)? = null
+ ) {
+     var paused by remember { mutableStateOf(false) }
+     var showChat by remember { mutableStateOf(false) }
+@@ -437,7 +441,7 @@
+                                             dragCurrent = pos
+                                             val pull = origin - pos
+                                             val len = hypot(pull.x, pull.y)
+-                                            if (len > 10f) {
++                                            if (len > 6f) {
+                                                 // Compensate pull vector visually by current camera yaw so shot stays intuitive without altering physics
+                                                 val rad = (-cam.yaw * PI / 180.0).toFloat()
+                                                 val worldDx = pull.x * cos(rad) - pull.y * sin(rad)
+@@ -745,28 +749,70 @@
+                     fontFamily = CairoFont,
+                     fontSize = 11.sp
+                 )
+-                Box(
++                val sliderEnabled = board.isPlayerTurn && !board.isMoving && !board.gameOver
++                BoxWithConstraints(
+                     modifier = Modifier
+                         .fillMaxWidth(0.86f)
+-                        .clip(RoundedCornerShape(18.dp))
+-                        .background(ArenaPanelDark.copy(alpha = 0.9f))
+-                        .border(1.5.dp, GoldPrimary, RoundedCornerShape(18.dp))
+-                        .padding(horizontal = 12.dp)
+-                ) {
+-                    Slider(
+-                        value = board.strikerBaselineT,
+-                        onValueChange = { t ->
+-                            if (board.isPlayerTurn && !board.isMoving && !board.gameOver) {
+-                                board = CarromPhysicsEngine.placeStrikerOnBaseline(board, t)
++                        .height(48.dp)
++                        .pointerInput(sliderEnabled) {
++                            if (!sliderEnabled) return@pointerInput
++                            awaitEachGesture {
++                                val down = awaitFirstDown(requireUnconsumed = false)
++                                down.consume()
++                                val w = size.width.toFloat().coerceAtLeast(1f)
++                                val t0 = (down.position.x / w).coerceIn(0f, 1f)
++                                sound.playSliderTick((t0 * 2f - 1f).coerceIn(-1f, 1f))
++                                board = CarromPhysicsEngine.placeStrikerOnBaseline(board, t0)
++                                do {
++                                    val event = awaitPointerEvent()
++                                    val change = event.changes.firstOrNull { it.pressed }
++                                    if (change != null) {
++                                        change.consume()
++                                        val t = (change.position.x / w).coerceIn(0f, 1f)
++                                        sound.playSliderTick((t * 2f - 1f).coerceIn(-1f, 1f))
++                                        board = CarromPhysicsEngine.placeStrikerOnBaseline(board, t)
++                                    }
++                                } while (event.changes.any { it.pressed })
+                             }
+-                        },
+-                        enabled = board.isPlayerTurn && !board.isMoving && !board.gameOver,
+-                        colors = SliderDefaults.colors(
+-                            thumbColor = GoldBright,
+-                            activeTrackColor = GoldPrimary,
+-                            inactiveTrackColor = ArenaPanelMid
+-                        ),
+-                        modifier = Modifier.testTag("carrom_baseline_slider")
++                        }
++                        .testTag("carrom_baseline_slider"),
++                    contentAlignment = Alignment.CenterStart
++                ) {
++                    val knobSize = 36.dp
++                    val travel = (maxWidth - knobSize).coerceAtLeast(1.dp)
++                    val clampedT = board.strikerBaselineT.coerceIn(0f, 1f)
++                    Box(
++                        modifier = Modifier
++                            .fillMaxWidth()
++                            .height(26.dp)
++                            .align(Alignment.Center)
++                            .clip(RoundedCornerShape(13.dp))
++                            .background(ArenaPanelDark.copy(alpha = 0.92f))
++                            .border(1.5.dp, GoldPrimary, RoundedCornerShape(13.dp))
++                    ) {
++                        Box(
++                            modifier = Modifier
++                                .fillMaxHeight()
++                                .fillMaxWidth(clampedT.coerceAtLeast(0.02f))
++                                .background(
++                                    Brush.horizontalGradient(
++                                        listOf(GoldDeep.copy(alpha = 0.55f), GoldPrimary.copy(alpha = 0.85f))
++                                    )
++                                )
++                        )
++                    }
++                    Box(
++                        modifier = Modifier
++                            .offset(x = travel * clampedT)
++                            .size(knobSize)
++                            .clip(CircleShape)
++                            .background(
++                                Brush.radialGradient(
++                                    if (board.strikerValidPos) listOf(GoldBright, GoldPrimary, GoldDeep)
++                                    else listOf(Color(0xFFFF8A80), RubyRed, RubyDeep)
++                                )
++                            )
++                            .border(2.dp, IvoryText, CircleShape)
+                     )
+                 }
+             }
+@@ -814,10 +860,37 @@
+             }
+         }
+ 
+-        // Pause Overlay
++        // In-Match Settings & Pause Overlay (preserves turn, board, scores, and camera)
+         if (paused && !board.gameOver) {
+-            MatchPauseOverlay(
++            InMatchSettingsOverlay(
++                title = strings.pause,
+                 strings = strings,
++                sfxEnabled = appState.player.sfxEnabled,
++                sfxVolume = appState.player.sfxVolume,
++                musicEnabled = appState.player.musicEnabled,
++                musicVolume = appState.player.musicVolume,
++                vibrationEnabled = appState.player.vibrationEnabled,
++                aimGuideEnabled = appState.player.aimGuideEnabled,
++                cameraSensitivity = appState.player.cameraSensitivity,
++                onSfxChange = { enabled, vol ->
++                    sound.sfxEnabled = enabled
++                    sound.sfxVolume = vol
++                    onAudioChange?.invoke(enabled, vol, null, null, null)
++                },
++                onMusicChange = { enabled, vol ->
++                    sound.updateMusicState(enabled, vol)
++                    onAudioChange?.invoke(null, null, enabled, vol, null)
++                },
++                onVibrationChange = { enabled ->
++                    sound.vibrationEnabled = enabled
++                    onAudioChange?.invoke(null, null, null, null, enabled)
++                },
++                onAimGuideChange = onAimGuideChange,
++                onCameraSensitivityChange = onCameraSensitivityChange,
++                onResetCamera = {
++                    cameraRig.reset()
++                    sound.playCameraWhoosh()
++                },
+                 onResume = { paused = false },
+                 onRestart = {
+                     board = CarromPhysicsEngine.createInitialBoard(config.carromMode)
+--- a/app/src/main/java/com/example/ui/screens/BilliardsGameScreen.kt
++++ b/app/src/main/java/com/example/ui/screens/BilliardsGameScreen.kt
+@@ -80,6 +80,7 @@
+ import com.example.game.billiards.ReplayFrame
+ import com.example.data.catalog.GameCatalog
+ import com.example.ui.AppUiState
++import com.example.ui.components.InMatchSettingsOverlay
+ import com.example.ui.components.LuxuryBackground
+ import com.example.ui.components.LuxuryCard
+ import com.example.ui.components.PowerGaugeBar
+@@ -122,7 +123,10 @@
+     onSubmitOnlineShot: ((shotPayload: String, winnerUid: String?) -> Unit)? = null,
+     onSaveHighlight: ((gameMode: String, title: String, summary: String) -> Unit)? = null,
+     onDoubleWinAd: ((bonusCoins: Long, matchId: String, onRewarded: () -> Unit) -> Unit)? = null,
+-    onResultExit: (() -> Unit)? = null
++    onResultExit: (() -> Unit)? = null,
++    onAudioChange: ((sfxEnabled: Boolean?, sfxVolume: Float?, musicEnabled: Boolean?, musicVolume: Float?, vibrationEnabled: Boolean?) -> Unit)? = null,
++    onAimGuideChange: ((Boolean) -> Unit)? = null,
++    onCameraSensitivityChange: ((Float) -> Unit)? = null
+ ) {
+     var paused by remember { mutableStateOf(false) }
+     var showChat by remember { mutableStateOf(false) }
+@@ -458,7 +462,7 @@
+                                             change.consume()
+                                             val pull = origin - pos
+                                             val len = hypot(pull.x, pull.y)
+-                                            if (len > 10f) {
++                                            if (len > 6f) {
+                                                 // Compensate pull vector by current yaw so aiming always feels natural without camera altering shots
+                                                 val rad = (-cam.yaw * kotlin.math.PI / 180.0).toFloat()
+                                                 val rotPx = pull.x * cos(rad) - pull.y * sin(rad)
+@@ -859,8 +863,35 @@
+         }
+ 
+         if (paused && !board.gameOver) {
+-            MatchPauseOverlay(
++            InMatchSettingsOverlay(
++                title = strings.pause,
+                 strings = strings,
++                sfxEnabled = appState.player.sfxEnabled,
++                sfxVolume = appState.player.sfxVolume,
++                musicEnabled = appState.player.musicEnabled,
++                musicVolume = appState.player.musicVolume,
++                vibrationEnabled = appState.player.vibrationEnabled,
++                aimGuideEnabled = appState.player.aimGuideEnabled,
++                cameraSensitivity = appState.player.cameraSensitivity,
++                onSfxChange = { enabled, vol ->
++                    sound.sfxEnabled = enabled
++                    sound.sfxVolume = vol
++                    onAudioChange?.invoke(enabled, vol, null, null, null)
++                },
++                onMusicChange = { enabled, vol ->
++                    sound.updateMusicState(enabled, vol)
++                    onAudioChange?.invoke(null, null, enabled, vol, null)
++                },
++                onVibrationChange = { enabled ->
++                    sound.vibrationEnabled = enabled
++                    onAudioChange?.invoke(null, null, null, null, enabled)
++                },
++                onAimGuideChange = onAimGuideChange,
++                onCameraSensitivityChange = onCameraSensitivityChange,
++                onResetCamera = {
++                    cameraRig.reset()
++                    sound.playCameraWhoosh()
++                },
+                 onResume = { paused = false },
+                 onRestart = {
+                     board = BilliardsPhysicsEngine.createInitialBoard(config.poolMode)
+--- a/app/src/main/java/com/example/MainActivity.kt
++++ b/app/src/main/java/com/example/MainActivity.kt
+@@ -355,7 +355,18 @@
+                                     onCompleted = { earned -> if (earned) onRewarded() }
+                                 )
+                             }
+-                        } else null
++                        } else null,
++                        onAudioChange = { sfxE, sfxV, musE, musV, vib ->
++                            viewModel.updateAudioSettings(
++                                musicEnabled = musE,
++                                musicVolume = musV,
++                                sfxEnabled = sfxE,
++                                sfxVolume = sfxV,
++                                vibrationEnabled = vib
++                            )
++                        },
++                        onAimGuideChange = { viewModel.updateGameplaySettings(aimGuide = it) },
++                        onCameraSensitivityChange = viewModel::updateCameraSettings
+                     )
+ 
+                     is AppScreen.BilliardsMatch -> BilliardsGameScreen(
+@@ -401,7 +412,18 @@
+                                     onCompleted = { earned -> if (earned) onRewarded() }
+                                 )
+                             }
+-                        } else null
++                        } else null,
++                        onAudioChange = { sfxE, sfxV, musE, musV, vib ->
++                            viewModel.updateAudioSettings(
++                                musicEnabled = musE,
++                                musicVolume = musV,
++                                sfxEnabled = sfxE,
++                                sfxVolume = sfxV,
++                                vibrationEnabled = vib
++                            )
++                        },
++                        onAimGuideChange = { viewModel.updateGameplaySettings(aimGuide = it) },
++                        onCameraSensitivityChange = viewModel::updateCameraSettings
+                     )
+ 
+                     is AppScreen.CarromPoolMatch -> CarromPoolScreen(
+@@ -410,6 +432,22 @@
+                         initialThemeId = CpThemeId.fromId(screen.initialThemeId),
+                         strings = strings,
+                         sound = viewModel.sound,
++                        sfxEnabled = state.player.sfxEnabled,
++                        sfxVolume = state.player.sfxVolume,
++                        musicEnabled = state.player.musicEnabled,
++                        musicVolume = state.player.musicVolume,
++                        vibrationEnabled = state.player.vibrationEnabled,
++                        initialAimGuideEnabled = state.player.aimGuideEnabled,
++                        onAudioChange = { sfxE, sfxV, musE, musV, vib ->
++                            viewModel.updateAudioSettings(
++                                musicEnabled = musE,
++                                musicVolume = musV,
++                                sfxEnabled = sfxE,
++                                sfxVolume = sfxV,
++                                vibrationEnabled = vib
++                            )
++                        },
++                        onAimGuideChange = { viewModel.updateGameplaySettings(aimGuide = it) },
+                         onExit = viewModel::navigateBack
+                     )
+                 }
+--- a/app/src/main/java/com/example/data/local/GameDatabase.kt
++++ b/app/src/main/java/com/example/data/local/GameDatabase.kt
+@@ -10,6 +10,8 @@
+ import androidx.room.Query
+ import androidx.room.Room
+ import androidx.room.RoomDatabase
++import androidx.room.migration.Migration
++import androidx.sqlite.db.SupportSQLiteDatabase
+ import kotlinx.coroutines.flow.Flow
+ 
+ @Entity(tableName = "player_profile")
+@@ -327,13 +329,182 @@
+         @Volatile
+         private var INSTANCE: GameDatabase? = null
+ 
++        private fun addColumnIfMissing(
++            db: SupportSQLiteDatabase,
++            table: String,
++            column: String,
++            definition: String
++        ) {
++            val existingColumns = mutableSetOf<String>()
++            db.query("PRAGMA table_info(`$table`)").use { cursor ->
++                val nameIdx = cursor.getColumnIndex("name")
++                while (cursor.moveToNext()) {
++                    if (nameIdx >= 0) existingColumns.add(cursor.getString(nameIdx))
++                }
++            }
++            if (!existingColumns.contains(column)) {
++                db.execSQL("ALTER TABLE `$table` ADD COLUMN `$column` $definition")
++            }
++        }
++
++        private fun ensureBaseExpansionTables(db: SupportSQLiteDatabase) {
++            db.execSQL(
++                """
++                CREATE TABLE IF NOT EXISTS `blocked_players` (
++                    `playerKey` TEXT NOT NULL,
++                    `displayName` TEXT NOT NULL,
++                    `blockedAtMillis` INTEGER NOT NULL,
++                    PRIMARY KEY(`playerKey`)
++                )
++                """.trimIndent()
++            )
++            db.execSQL(
++                """
++                CREATE TABLE IF NOT EXISTS `academy_progress` (
++                    `lessonId` TEXT NOT NULL,
++                    `completed` INTEGER NOT NULL,
++                    `bestScore` INTEGER NOT NULL,
++                    PRIMARY KEY(`lessonId`)
++                )
++                """.trimIndent()
++            )
++            db.execSQL(
++                """
++                CREATE TABLE IF NOT EXISTS `world_tour_progress` (
++                    `cityId` TEXT NOT NULL,
++                    `carromWon` INTEGER NOT NULL,
++                    `poolWon` INTEGER NOT NULL,
++                    `rewardClaimed` INTEGER NOT NULL,
++                    PRIMARY KEY(`cityId`)
++                )
++                """.trimIndent()
++            )
++            db.execSQL(
++                """
++                CREATE TABLE IF NOT EXISTS `saved_highlights` (
++                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
++                    `gameMode` TEXT NOT NULL,
++                    `title` TEXT NOT NULL,
++                    `summary` TEXT NOT NULL,
++                    `savedAtMillis` INTEGER NOT NULL
++                )
++                """.trimIndent()
++            )
++            db.execSQL(
++                """
++                CREATE TABLE IF NOT EXISTS `analytics_events` (
++                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
++                    `eventName` TEXT NOT NULL,
++                    `category` TEXT NOT NULL,
++                    `value` INTEGER NOT NULL,
++                    `createdAtMillis` INTEGER NOT NULL
++                )
++                """.trimIndent()
++            )
++        }
++
++        private fun ensureAdTables(db: SupportSQLiteDatabase) {
++            db.execSQL(
++                """
++                CREATE TABLE IF NOT EXISTS `ad_policy` (
++                    `id` INTEGER NOT NULL,
++                    `bannerEnabled` INTEGER NOT NULL,
++                    `interstitialEnabled` INTEGER NOT NULL,
++                    `rewardedEnabled` INTEGER NOT NULL,
++                    `interstitialEveryNMatches` INTEGER NOT NULL,
++                    `interstitialCooldownSec` INTEGER NOT NULL,
++                    `dailyRewardedCap` INTEGER NOT NULL,
++                    `nonPersonalizedAds` INTEGER NOT NULL,
++                    `privacyConsentAccepted` INTEGER NOT NULL,
++                    `rewardedTodayCount` INTEGER NOT NULL,
++                    `rewardedLastDay` INTEGER NOT NULL,
++                    `lastInterstitialMillis` INTEGER NOT NULL,
++                    `offlineMatchesSinceAd` INTEGER NOT NULL,
++                    PRIMARY KEY(`id`)
++                )
++                """.trimIndent()
++            )
++            db.execSQL(
++                """
++                CREATE TABLE IF NOT EXISTS `ad_events` (
++                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
++                    `format` TEXT NOT NULL,
++                    `placement` TEXT NOT NULL,
++                    `eventType` TEXT NOT NULL,
++                    `countryCode` TEXT NOT NULL,
++                    `estimatedTestMicros` INTEGER NOT NULL,
++                    `rewardCoinsGranted` INTEGER NOT NULL,
++                    `isTestMode` INTEGER NOT NULL,
++                    `timestampMillis` INTEGER NOT NULL
++                )
++                """.trimIndent()
++            )
++        }
++
++        private fun ensurePlayerProfileExpansionColumns(db: SupportSQLiteDatabase) {
++            addColumnIfMissing(db, "player_profile", "frameId", "TEXT NOT NULL DEFAULT 'frame_default'")
++            addColumnIfMissing(db, "player_profile", "carromRating", "INTEGER NOT NULL DEFAULT 1280")
++            addColumnIfMissing(db, "player_profile", "billiardsRating", "INTEGER NOT NULL DEFAULT 1320")
++            addColumnIfMissing(db, "player_profile", "carromWins", "INTEGER NOT NULL DEFAULT 0")
++            addColumnIfMissing(db, "player_profile", "carromLosses", "INTEGER NOT NULL DEFAULT 0")
++            addColumnIfMissing(db, "player_profile", "poolWins", "INTEGER NOT NULL DEFAULT 0")
++            addColumnIfMissing(db, "player_profile", "poolLosses", "INTEGER NOT NULL DEFAULT 0")
++            addColumnIfMissing(db, "player_profile", "championPoints", "INTEGER NOT NULL DEFAULT 0")
++            addColumnIfMissing(db, "player_profile", "seasonXp", "INTEGER NOT NULL DEFAULT 0")
++            addColumnIfMissing(db, "player_profile", "seasonClaimedFreeTier", "INTEGER NOT NULL DEFAULT 0")
++            addColumnIfMissing(db, "player_profile", "activeClubId", "TEXT")
++            addColumnIfMissing(db, "player_profile", "activeClubName", "TEXT")
++            addColumnIfMissing(db, "player_profile", "equippedBallSetId", "TEXT NOT NULL DEFAULT 'balls_pro'")
++            addColumnIfMissing(db, "player_profile", "equippedTrailId", "TEXT NOT NULL DEFAULT 'trail_gold'")
++            addColumnIfMissing(db, "player_profile", "equippedVictoryFxId", "TEXT NOT NULL DEFAULT 'fx_confetti'")
++            addColumnIfMissing(db, "player_profile", "leftHandedMode", "INTEGER NOT NULL DEFAULT 0")
++            addColumnIfMissing(db, "player_profile", "reducedMotion", "INTEGER NOT NULL DEFAULT 0")
++            addColumnIfMissing(db, "player_profile", "ambientEnabled", "INTEGER NOT NULL DEFAULT 1")
++            addColumnIfMissing(db, "player_profile", "ambientVolume", "REAL NOT NULL DEFAULT 0.40")
++            addColumnIfMissing(db, "player_profile", "cameraSensitivity", "REAL NOT NULL DEFAULT 1.0")
++            addColumnIfMissing(db, "player_profile", "playerCode", "TEXT NOT NULL DEFAULT 'UCB-100000'")
++            addColumnIfMissing(db, "player_profile", "totalMatchesStarted", "INTEGER NOT NULL DEFAULT 0")
++            addColumnIfMissing(db, "player_profile", "totalMatchesCompleted", "INTEGER NOT NULL DEFAULT 0")
++        }
++
++        /** Safe non-destructive migration from v1 to v2 (adds expansion profile fields & tables). */
++        val MIGRATION_1_2 = object : Migration(1, 2) {
++            override fun migrate(db: SupportSQLiteDatabase) {
++                ensurePlayerProfileExpansionColumns(db)
++                ensureBaseExpansionTables(db)
++            }
++        }
++
++        /** Safe non-destructive migration from v2 to v3 (adds camera, audio, telemetry & safety tables). */
++        val MIGRATION_2_3 = object : Migration(2, 3) {
++            override fun migrate(db: SupportSQLiteDatabase) {
++                ensurePlayerProfileExpansionColumns(db)
++                ensureBaseExpansionTables(db)
++            }
++        }
++
++        /** Safe non-destructive migration from v3 to v4 (adds AdMob policy & metrics tables while keeping all user data). */
++        val MIGRATION_3_4 = object : Migration(3, 4) {
++            override fun migrate(db: SupportSQLiteDatabase) {
++                ensurePlayerProfileExpansionColumns(db)
++                ensureBaseExpansionTables(db)
++                ensureAdTables(db)
++            }
++        }
++
++        val ALL_MIGRATIONS: Array<Migration> = arrayOf(
++            MIGRATION_1_2,
++            MIGRATION_2_3,
++            MIGRATION_3_4
++        )
++
+         fun getInstance(context: Context): GameDatabase {
+             return INSTANCE ?: synchronized(this) {
+                 INSTANCE ?: Room.databaseBuilder(
+                     context.applicationContext,
+                     GameDatabase::class.java,
+                     "carrom_billiards_db"
+-                ).fallbackToDestructiveMigration(true).build().also { INSTANCE = it }
++                ).addMigrations(*ALL_MIGRATIONS).build().also { INSTANCE = it }
+             }
+         }
+     }
+--- a/firestore.rules
++++ b/firestore.rules
+@@ -169,12 +169,30 @@
+         incoming().userId == request.auth.uid &&
+         incoming().keys().hasAll(['userId', 'username', 'level', 'xp', 'coins', 'gems', 'wins', 'losses', 'rankTier', 'createdAt', 'updatedAt']) &&
+         incoming().keys().hasOnly(['userId', 'username', 'countryCode', 'avatarId', 'frameId', 'level', 'xp', 'coins', 'gems', 'wins', 'losses', 'carromStage', 'poolStage', 'equippedCueId', 'equippedStrikerId', 'equippedTableId', 'playerCode', 'rankTier', 'createdAt', 'updatedAt']) &&
+-        isValidPlayerProfile(incoming());
++        isValidPlayerProfile(incoming()) &&
++        incoming().level == 1 &&
++        incoming().xp == 0 &&
++        incoming().coins == 0 &&
++        incoming().gems == 0 &&
++        incoming().wins == 0 &&
++        incoming().losses == 0 &&
++        incoming().rankTier == 'BRONZE' &&
++        (!('carromStage' in incoming()) || incoming().carromStage == 1) &&
++        (!('poolStage' in incoming()) || incoming().poolStage == 1);
+       allow update: if isValidId(userId) && isOwner(userId) &&
+         isValidPlayerProfile(incoming()) &&
+         incoming().userId == existing().userId &&
+         incoming().createdAt == existing().createdAt &&
+-        incoming().diff(existing()).affectedKeys().hasOnly(['username', 'countryCode', 'avatarId', 'frameId', 'level', 'xp', 'coins', 'gems', 'wins', 'losses', 'carromStage', 'poolStage', 'equippedCueId', 'equippedStrikerId', 'equippedTableId', 'playerCode', 'rankTier', 'updatedAt']);
++        incoming().level == existing().level &&
++        incoming().xp == existing().xp &&
++        incoming().coins == existing().coins &&
++        incoming().gems == existing().gems &&
++        incoming().wins == existing().wins &&
++        incoming().losses == existing().losses &&
++        incoming().rankTier == existing().rankTier &&
++        incoming().get('carromStage', 1) == existing().get('carromStage', 1) &&
++        incoming().get('poolStage', 1) == existing().get('poolStage', 1) &&
++        incoming().diff(existing()).affectedKeys().hasOnly(['username', 'countryCode', 'avatarId', 'frameId', 'equippedCueId', 'equippedStrikerId', 'equippedTableId', 'playerCode', 'updatedAt']);
+       allow delete: if isValidId(userId) && isOwner(userId);
+ 
+       // Owner's friends list
+@@ -227,11 +245,21 @@
+         incoming().userId == request.auth.uid &&
+         incoming().keys().hasAll(['userId', 'username', 'level', 'wins', 'losses', 'rating', 'rankTier', 'publicVisible', 'updatedAt']) &&
+         incoming().keys().hasOnly(['userId', 'username', 'countryCode', 'avatarId', 'level', 'wins', 'losses', 'rating', 'rankTier', 'publicVisible', 'updatedAt']) &&
+-        isValidLeaderboardEntry(incoming());
++        isValidLeaderboardEntry(incoming()) &&
++        incoming().level == 1 &&
++        incoming().wins == 0 &&
++        incoming().losses == 0 &&
++        incoming().rating == 1000 &&
++        incoming().rankTier == 'BRONZE';
+       allow update: if isValidId(userId) && isOwner(userId) &&
+         isValidLeaderboardEntry(incoming()) &&
+         incoming().userId == existing().userId &&
+-        incoming().diff(existing()).affectedKeys().hasOnly(['username', 'countryCode', 'avatarId', 'level', 'wins', 'losses', 'rating', 'rankTier', 'publicVisible', 'updatedAt']);
++        incoming().level == existing().level &&
++        incoming().wins == existing().wins &&
++        incoming().losses == existing().losses &&
++        incoming().rating == existing().rating &&
++        incoming().rankTier == existing().rankTier &&
++        incoming().diff(existing()).affectedKeys().hasOnly(['username', 'countryCode', 'avatarId', 'publicVisible', 'updatedAt']);
+       allow delete: if isValidId(userId) && isOwner(userId);
+     }
+ 
+--- a/app/src/main/java/com/example/data/remote/FirestoreRepository.kt
++++ b/app/src/main/java/com/example/data/remote/FirestoreRepository.kt
+@@ -52,63 +52,68 @@
+                     "countryCode" to player.countryCode.take(8),
+                     "avatarId" to player.avatarId.take(64),
+                     "frameId" to player.frameId.take(64),
+-                    "level" to player.level.coerceIn(1, 500).toLong(),
+-                    "xp" to player.xp.coerceIn(0, 1_000_000).toLong(),
+-                    "coins" to player.coins.coerceIn(0, 999_999_999L),
+-                    "gems" to player.gems.coerceIn(0, 9_999_999L),
+-                    "wins" to player.wins.coerceIn(0, 1_000_000).toLong(),
+-                    "losses" to player.losses.coerceIn(0, 1_000_000).toLong(),
+-                    "carromStage" to player.carromHighestStage.coerceIn(1, 100).toLong(),
+-                    "poolStage" to player.poolHighestStage.coerceIn(1, 100).toLong(),
++                    // Server-locked starter defaults: clients cannot mint coins/gems/level/wins
++                    "level" to 1L,
++                    "xp" to 0L,
++                    "coins" to 0L,
++                    "gems" to 0L,
++                    "wins" to 0L,
++                    "losses" to 0L,
++                    "carromStage" to 1L,
++                    "poolStage" to 1L,
+                     "equippedCueId" to player.equippedCueId.take(64),
+                     "equippedStrikerId" to player.equippedStrikerId.take(64),
+                     "equippedTableId" to player.equippedTableId.take(64),
+                     "playerCode" to player.playerCode.take(16),
+-                    "rankTier" to tier,
++                    "rankTier" to "BRONZE",
+                     "createdAt" to FieldValue.serverTimestamp(),
+                     "updatedAt" to FieldValue.serverTimestamp()
+-                ).filterValues { it != null }
++                )
+                 docRef.set(createPayload).await()
+             } else {
++                // Only identity & cosmetic fields may be updated from the client
+                 val updatePayload = mapOf(
+                     "username" to safeName,
+                     "countryCode" to player.countryCode.take(8),
+                     "avatarId" to player.avatarId.take(64),
+                     "frameId" to player.frameId.take(64),
+-                    "level" to player.level.coerceIn(1, 500).toLong(),
+-                    "xp" to player.xp.coerceIn(0, 1_000_000).toLong(),
+-                    "coins" to player.coins.coerceIn(0, 999_999_999L),
+-                    "gems" to player.gems.coerceIn(0, 9_999_999L),
+-                    "wins" to player.wins.coerceIn(0, 1_000_000).toLong(),
+-                    "losses" to player.losses.coerceIn(0, 1_000_000).toLong(),
+-                    "carromStage" to player.carromHighestStage.coerceIn(1, 100).toLong(),
+-                    "poolStage" to player.poolHighestStage.coerceIn(1, 100).toLong(),
+                     "equippedCueId" to player.equippedCueId.take(64),
+                     "equippedStrikerId" to player.equippedStrikerId.take(64),
+                     "equippedTableId" to player.equippedTableId.take(64),
+                     "playerCode" to player.playerCode.take(16),
+-                    "rankTier" to tier,
+                     "updatedAt" to FieldValue.serverTimestamp()
+                 )
+                 docRef.update(updatePayload).await()
+             }
+ 
+-            // Update public non-PII leaderboard entry
++            // Update public non-PII leaderboard entry (economy/rating fields are server-locked)
+             val lbRef = db.collection("leaderboard").document(uid)
+-            val lbPayload = mapOf(
+-                "userId" to uid,
+-                "username" to safeName,
+-                "countryCode" to player.countryCode.take(8),
+-                "avatarId" to player.avatarId.take(64),
+-                "level" to player.level.coerceIn(1, 500).toLong(),
+-                "wins" to player.wins.coerceIn(0, 1_000_000).toLong(),
+-                "losses" to player.losses.coerceIn(0, 1_000_000).toLong(),
+-                "rating" to player.rating.coerceIn(0, 100_000).toLong(),
+-                "rankTier" to tier,
+-                "publicVisible" to true,
+-                "updatedAt" to FieldValue.serverTimestamp()
+-            )
+-            lbRef.set(lbPayload).await()
++            val lbSnap = lbRef.get().await()
++            if (!lbSnap.exists()) {
++                val lbCreate = mapOf(
++                    "userId" to uid,
++                    "username" to safeName,
++                    "countryCode" to player.countryCode.take(8),
++                    "avatarId" to player.avatarId.take(64),
++                    "level" to 1L,
++                    "wins" to 0L,
++                    "losses" to 0L,
++                    "rating" to 1000L,
++                    "rankTier" to "BRONZE",
++                    "publicVisible" to true,
++                    "updatedAt" to FieldValue.serverTimestamp()
++                )
++                lbRef.set(lbCreate).await()
++            } else {
++                val lbUpdate = mapOf(
++                    "username" to safeName,
++                    "countryCode" to player.countryCode.take(8),
++                    "avatarId" to player.avatarId.take(64),
++                    "publicVisible" to true,
++                    "updatedAt" to FieldValue.serverTimestamp()
++                )
++                lbRef.update(lbUpdate).await()
++            }
+             Result.success(Unit)
+         } catch (e: CancellationException) {
+             throw e
+--- a/app/src/main/java/com/example/ui/components/InMatchSettingsOverlay.kt
++++ b/app/src/main/java/com/example/ui/components/InMatchSettingsOverlay.kt
+@@ -0,0 +1,350 @@
++package com.example.ui.components
++
++import androidx.compose.foundation.background
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.ColumnScope
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.Spacer
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.width
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.material.icons.Icons
++import androidx.compose.material.icons.filled.MusicNote
++import androidx.compose.material.icons.filled.Refresh
++import androidx.compose.material.icons.filled.Settings
++import androidx.compose.material.icons.filled.Vibration
++import androidx.compose.material.icons.filled.Videocam
++import androidx.compose.material.icons.filled.VolumeUp
++import androidx.compose.material3.HorizontalDivider
++import androidx.compose.material3.Icon
++import androidx.compose.material3.Slider
++import androidx.compose.material3.SliderDefaults
++import androidx.compose.material3.Switch
++import androidx.compose.material3.SwitchDefaults
++import androidx.compose.material3.Text
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableFloatStateOf
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.vector.ImageVector
++import androidx.compose.ui.platform.testTag
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
++import com.example.data.i18n.UiStrings
++import com.example.ui.theme.ArenaPanelMid
++import com.example.ui.theme.CairoFont
++import com.example.ui.theme.EmeraldBright
++import com.example.ui.theme.GoldBright
++import com.example.ui.theme.GoldPrimary
++import com.example.ui.theme.IvoryText
++import com.example.ui.theme.RajdhaniFont
++
++/**
++ * Shared In-Match Settings & Pause modal used across Classic Carrom, Billiards,
++ * and standalone CARROM POOL – DISC GAME.
++ *
++ * Opening this modal never resets the board, never changes the turn, and never
++ * discards disc positions or match scores. All preferences persist immediately.
++ */
++@Composable
++fun InMatchSettingsOverlay(
++    title: String,
++    strings: UiStrings,
++    sfxEnabled: Boolean,
++    sfxVolume: Float,
++    musicEnabled: Boolean,
++    musicVolume: Float,
++    vibrationEnabled: Boolean,
++    aimGuideEnabled: Boolean? = null,
++    cameraSensitivity: Float? = null,
++    onSfxChange: (Boolean, Float) -> Unit,
++    onMusicChange: (Boolean, Float) -> Unit,
++    onVibrationChange: (Boolean) -> Unit,
++    onAimGuideChange: ((Boolean) -> Unit)? = null,
++    onCameraSensitivityChange: ((Float) -> Unit)? = null,
++    onResetCamera: (() -> Unit)? = null,
++    onResume: () -> Unit,
++    onRestart: () -> Unit,
++    onExit: () -> Unit,
++    extraContent: (@Composable ColumnScope.() -> Unit)? = null
++) {
++    var localSfxEnabled by remember(sfxEnabled) { mutableStateOf(sfxEnabled) }
++    var localSfxVol by remember(sfxVolume) { mutableFloatStateOf(sfxVolume) }
++    var localMusicEnabled by remember(musicEnabled) { mutableStateOf(musicEnabled) }
++    var localMusicVol by remember(musicVolume) { mutableFloatStateOf(musicVolume) }
++    var localVibration by remember(vibrationEnabled) { mutableStateOf(vibrationEnabled) }
++    var localAimGuide by remember(aimGuideEnabled) { mutableStateOf(aimGuideEnabled ?: true) }
++    var localCamSens by remember(cameraSensitivity) { mutableFloatStateOf(cameraSensitivity ?: 1.0f) }
++
++    Box(
++        modifier = Modifier
++            .fillMaxSize()
++            .background(Color.Black.copy(alpha = 0.76f))
++            .clickable(onClick = onResume)
++            .testTag("in_match_settings_overlay"),
++        contentAlignment = Alignment.Center
++    ) {
++        LuxuryCard(
++            modifier = Modifier
++                .fillMaxWidth(0.90f)
++                .clickable(enabled = false) {}
++        ) {
++            Column(
++                modifier = Modifier
++                    .verticalScroll(rememberScrollState())
++                    .padding(18.dp),
++                verticalArrangement = Arrangement.spacedBy(8.dp),
++                horizontalAlignment = Alignment.CenterHorizontally
++            ) {
++                Row(
++                    verticalAlignment = Alignment.CenterVertically,
++                    horizontalArrangement = Arrangement.spacedBy(8.dp)
++                ) {
++                    Icon(Icons.Default.Settings, contentDescription = null, tint = GoldBright)
++                    Text(
++                        text = title,
++                        color = GoldBright,
++                        fontFamily = CairoFont,
++                        fontWeight = FontWeight.ExtraBold,
++                        fontSize = 19.sp
++                    )
++                }
++
++                extraContent?.invoke(this)
++
++                HorizontalDivider(color = GoldPrimary.copy(alpha = 0.25f))
++
++                // SFX Toggle + Volume
++                SettingsToggleRow(
++                    icon = Icons.Default.VolumeUp,
++                    label = if (strings.isRtl) "المؤثرات الصوتية" else "Sound Effects",
++                    checked = localSfxEnabled,
++                    testTag = "inmatch_sfx_toggle",
++                    onCheckedChange = {
++                        localSfxEnabled = it
++                        onSfxChange(it, localSfxVol)
++                    }
++                )
++                if (localSfxEnabled) {
++                    CompactVolumeSlider(
++                        value = localSfxVol,
++                        label = "${(localSfxVol * 100).toInt()}%",
++                        testTag = "inmatch_sfx_slider",
++                        onChange = {
++                            localSfxVol = it
++                            onSfxChange(localSfxEnabled, it)
++                        }
++                    )
++                }
++
++                // Music Toggle + Volume
++                SettingsToggleRow(
++                    icon = Icons.Default.MusicNote,
++                    label = if (strings.isRtl) "الموسيقى الخلفية" else "Background Music",
++                    checked = localMusicEnabled,
++                    testTag = "inmatch_music_toggle",
++                    onCheckedChange = {
++                        localMusicEnabled = it
++                        onMusicChange(it, localMusicVol)
++                    }
++                )
++                if (localMusicEnabled) {
++                    CompactVolumeSlider(
++                        value = localMusicVol,
++                        label = "${(localMusicVol * 100).toInt()}%",
++                        testTag = "inmatch_music_slider",
++                        onChange = {
++                            localMusicVol = it
++                            onMusicChange(localMusicEnabled, it)
++                        }
++                    )
++                }
++
++                // Vibration Toggle
++                SettingsToggleRow(
++                    icon = Icons.Default.Vibration,
++                    label = if (strings.isRtl) "الاهتزاز اللمسي" else "Haptic Vibration",
++                    checked = localVibration,
++                    testTag = "inmatch_vibration_toggle",
++                    onCheckedChange = {
++                        localVibration = it
++                        onVibrationChange(it)
++                    }
++                )
++
++                // Optional Aim Guide Toggle
++                if (aimGuideEnabled != null && onAimGuideChange != null) {
++                    SettingsToggleRow(
++                        icon = Icons.Default.Settings,
++                        label = if (strings.isRtl) "خط إرشاد التصويب" else "Aim Prediction Guide",
++                        checked = localAimGuide,
++                        testTag = "inmatch_aim_toggle",
++                        onCheckedChange = {
++                            localAimGuide = it
++                            onAimGuideChange(it)
++                        }
++                    )
++                }
++
++                // Optional Camera Sensitivity + Reset
++                if (cameraSensitivity != null && onCameraSensitivityChange != null) {
++                    Row(
++                        modifier = Modifier.fillMaxWidth(),
++                        verticalAlignment = Alignment.CenterVertically,
++                        horizontalArrangement = Arrangement.SpaceBetween
++                    ) {
++                        Row(verticalAlignment = Alignment.CenterVertically) {
++                            Icon(Icons.Default.Videocam, contentDescription = null, tint = GoldPrimary)
++                            Spacer(Modifier.width(8.dp))
++                            Text(
++                                text = if (strings.isRtl) "حساسية الكاميرا" else "Camera Sensitivity",
++                                color = IvoryText,
++                                fontFamily = CairoFont,
++                                fontWeight = FontWeight.SemiBold,
++                                fontSize = 13.sp
++                            )
++                        }
++                        Text(
++                            text = "${"%.1f".format(localCamSens)}x",
++                            color = GoldBright,
++                            fontFamily = RajdhaniFont,
++                            fontWeight = FontWeight.Bold,
++                            fontSize = 13.sp
++                        )
++                    }
++                    Slider(
++                        value = localCamSens,
++                        onValueChange = {
++                            localCamSens = it
++                            onCameraSensitivityChange(it)
++                        },
++                        valueRange = 0.4f..2.0f,
++                        colors = SliderDefaults.colors(
++                            thumbColor = GoldBright,
++                            activeTrackColor = GoldPrimary,
++                            inactiveTrackColor = ArenaPanelMid
++                        ),
++                        modifier = Modifier
++                            .fillMaxWidth()
++                            .testTag("inmatch_cam_sensitivity")
++                    )
++                    if (onResetCamera != null) {
++                        GoldenActionButton(
++                            text = if (strings.isRtl) "إعادة ضبط الكاميرا" else "Reset Camera",
++                            modifier = Modifier.fillMaxWidth(),
++                            testTag = "inmatch_cam_reset",
++                            onClick = onResetCamera
++                        )
++                    }
++                }
++
++                Spacer(Modifier.height(2.dp))
++
++                GoldenActionButton(
++                    text = strings.resume,
++                    isGreen = true,
++                    modifier = Modifier.fillMaxWidth(),
++                    testTag = "pause_resume",
++                    onClick = onResume
++                )
++                GoldenActionButton(
++                    text = strings.restart,
++                    leadingIcon = Icons.Default.Refresh,
++                    modifier = Modifier.fillMaxWidth(),
++                    testTag = "pause_restart",
++                    onClick = onRestart
++                )
++                GoldenActionButton(
++                    text = strings.exit,
++                    modifier = Modifier.fillMaxWidth(),
++                    testTag = "pause_exit",
++                    onClick = onExit
++                )
++            }
++        }
++    }
++}
++
++@Composable
++private fun SettingsToggleRow(
++    icon: ImageVector,
++    label: String,
++    checked: Boolean,
++    testTag: String,
++    onCheckedChange: (Boolean) -> Unit
++) {
++    Row(
++        modifier = Modifier.fillMaxWidth(),
++        verticalAlignment = Alignment.CenterVertically,
++        horizontalArrangement = Arrangement.SpaceBetween
++    ) {
++        Row(verticalAlignment = Alignment.CenterVertically) {
++            Icon(icon, contentDescription = null, tint = GoldPrimary)
++            Spacer(Modifier.width(8.dp))
++            Text(
++                text = label,
++                color = IvoryText,
++                fontFamily = CairoFont,
++                fontWeight = FontWeight.SemiBold,
++                fontSize = 13.sp
++            )
++        }
++        Switch(
++            checked = checked,
++            onCheckedChange = onCheckedChange,
++            colors = SwitchDefaults.colors(
++                checkedThumbColor = GoldBright,
++                checkedTrackColor = EmeraldBright
++            ),
++            modifier = Modifier.testTag(testTag)
++        )
++    }
++}
++
++@Composable
++private fun CompactVolumeSlider(
++    value: Float,
++    label: String,
++    testTag: String,
++    onChange: (Float) -> Unit
++) {
++    Row(
++        modifier = Modifier.fillMaxWidth(),
++        verticalAlignment = Alignment.CenterVertically,
++        horizontalArrangement = Arrangement.spacedBy(8.dp)
++    ) {
++        Slider(
++            value = value,
++            onValueChange = onChange,
++            valueRange = 0f..1f,
++            colors = SliderDefaults.colors(
++                thumbColor = GoldBright,
++                activeTrackColor = GoldPrimary,
++                inactiveTrackColor = ArenaPanelMid
++            ),
++            modifier = Modifier
++                .weight(1f)
++                .testTag(testTag)
++        )
++        Text(
++            text = label,
++            color = GoldBright,
++            fontFamily = RajdhaniFont,
++            fontWeight = FontWeight.Bold,
++            fontSize = 12.sp
++        )
++    }
++}
+--- a/app/src/test/java/com/example/DatabaseMigrationTest.kt
++++ b/app/src/test/java/com/example/DatabaseMigrationTest.kt
+@@ -0,0 +1,283 @@
++package com.example
++
++import android.content.Context
++import android.database.sqlite.SQLiteDatabase
++import androidx.room.Room
++import androidx.sqlite.db.SupportSQLiteDatabase
++import androidx.sqlite.db.SupportSQLiteOpenHelper
++import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
++import androidx.test.core.app.ApplicationProvider
++import com.example.data.local.AdEventEntity
++import com.example.data.local.AdPolicyEntity
++import com.example.data.local.GameDatabase
++import kotlinx.coroutines.runBlocking
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertNotNull
++import org.junit.Test
++import org.junit.runner.RunWith
++import org.robolectric.RobolectricTestRunner
++import java.io.File
++
++/**
++ * Verifies that upgrading an existing v3 SQLite database to Room v4 using
++ * GameDatabase.ALL_MIGRATIONS preserves 100% of old user profile data, owned items,
++ * career stars, and match history without falling back to destructive wipe.
++ */
++@RunWith(RobolectricTestRunner::class)
++class DatabaseMigrationTest {
++
++    private fun createLegacyV3Database(context: Context, dbName: String): File {
++        val dbFile = context.getDatabasePath(dbName)
++        dbFile.parentFile?.mkdirs()
++        if (dbFile.exists()) dbFile.delete()
++
++        val raw = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
++        raw.version = 3
++        raw.execSQL(
++            """
++            CREATE TABLE `player_profile` (
++                `id` INTEGER NOT NULL,
++                `username` TEXT NOT NULL,
++                `countryCode` TEXT NOT NULL,
++                `avatarId` TEXT NOT NULL,
++                `frameId` TEXT NOT NULL,
++                `level` INTEGER NOT NULL,
++                `xp` INTEGER NOT NULL,
++                `coins` INTEGER NOT NULL,
++                `gems` INTEGER NOT NULL,
++                `wins` INTEGER NOT NULL,
++                `losses` INTEGER NOT NULL,
++                `rating` INTEGER NOT NULL,
++                `carromRating` INTEGER NOT NULL,
++                `billiardsRating` INTEGER NOT NULL,
++                `carromWins` INTEGER NOT NULL,
++                `carromLosses` INTEGER NOT NULL,
++                `poolWins` INTEGER NOT NULL,
++                `poolLosses` INTEGER NOT NULL,
++                `championPoints` INTEGER NOT NULL,
++                `seasonXp` INTEGER NOT NULL,
++                `seasonClaimedFreeTier` INTEGER NOT NULL,
++                `activeClubId` TEXT,
++                `activeClubName` TEXT,
++                `carromHighestStage` INTEGER NOT NULL,
++                `poolHighestStage` INTEGER NOT NULL,
++                `equippedCueId` TEXT NOT NULL,
++                `equippedStrikerId` TEXT NOT NULL,
++                `equippedTableId` TEXT NOT NULL,
++                `equippedBallSetId` TEXT NOT NULL,
++                `equippedTrailId` TEXT NOT NULL,
++                `equippedVictoryFxId` TEXT NOT NULL,
++                `dailyStreakDay` INTEGER NOT NULL,
++                `lastDailyClaimDay` INTEGER NOT NULL,
++                `lastChestClaimMillis` INTEGER NOT NULL,
++                `queenPockets` INTEGER NOT NULL,
++                `eightBallWins` INTEGER NOT NULL,
++                `tournamentsWon` INTEGER NOT NULL,
++                `languageCode` TEXT NOT NULL,
++                `musicEnabled` INTEGER NOT NULL,
++                `musicVolume` REAL NOT NULL,
++                `sfxEnabled` INTEGER NOT NULL,
++                `sfxVolume` REAL NOT NULL,
++                `vibrationEnabled` INTEGER NOT NULL,
++                `aimGuideEnabled` INTEGER NOT NULL,
++                `graphicsLevel` INTEGER NOT NULL,
++                `leftHandedMode` INTEGER NOT NULL,
++                `reducedMotion` INTEGER NOT NULL,
++                `ambientEnabled` INTEGER NOT NULL,
++                `ambientVolume` REAL NOT NULL,
++                `cameraSensitivity` REAL NOT NULL,
++                `playerCode` TEXT NOT NULL,
++                `totalMatchesStarted` INTEGER NOT NULL,
++                `totalMatchesCompleted` INTEGER NOT NULL,
++                PRIMARY KEY(`id`)
++            )
++            """.trimIndent()
++        )
++        raw.execSQL(
++            """
++            INSERT INTO `player_profile` VALUES (
++                1, 'OldHero', 'SA', 'champion_2', 'frame_gold', 25, 4200,
++                77777, 1350, 91, 19, 1680, 1590, 1640, 44, 9, 47, 10,
++                510, 1800, 3, 'club_legacy', 'Legacy Kings', 14, 19,
++                'cue_gold', 'striker_ruby', 'table_emerald', 'balls_pro',
++                'trail_gold', 'fx_confetti', 4, 20001, 900001, 12, 18, 2,
++                'ar', 1, 0.4, 1, 0.85, 1, 1, 3, 0, 0, 1, 0.35, 1.2,
++                'UCB-777777', 110, 105
++            )
++            """.trimIndent()
++        )
++        raw.execSQL("CREATE TABLE `owned_items` (`itemId` TEXT NOT NULL, `upgradeLevel` INTEGER NOT NULL, PRIMARY KEY(`itemId`))")
++        raw.execSQL("INSERT INTO `owned_items` VALUES ('striker_ruby', 4)")
++        raw.execSQL("CREATE TABLE `career_stars` (`key` TEXT NOT NULL, `stars` INTEGER NOT NULL, PRIMARY KEY(`key`))")
++        raw.execSQL("INSERT INTO `career_stars` VALUES ('carrom_14', 3)")
++        raw.execSQL(
++            """
++            CREATE TABLE `match_history` (
++                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
++                `gameMode` TEXT NOT NULL,
++                `opponentName` TEXT NOT NULL,
++                `won` INTEGER NOT NULL,
++                `playerScore` INTEGER NOT NULL,
++                `opponentScore` INTEGER NOT NULL,
++                `coinsDelta` INTEGER NOT NULL,
++                `timestampMillis` INTEGER NOT NULL
++            )
++            """.trimIndent()
++        )
++        raw.execSQL("INSERT INTO `match_history` (`gameMode`, `opponentName`, `won`, `playerScore`, `opponentScore`, `coinsDelta`, `timestampMillis`) VALUES ('CARROM_CLASSIC', 'Karim', 1, 25, 10, 1500, 1700000000000)")
++        raw.execSQL("CREATE TABLE `mission_progress` (`missionId` TEXT NOT NULL, `progress` INTEGER NOT NULL, `claimed` INTEGER NOT NULL, PRIMARY KEY(`missionId`))")
++        raw.execSQL("CREATE TABLE `local_friends` (`friendId` TEXT NOT NULL, `username` TEXT NOT NULL, `countryCode` TEXT NOT NULL, `level` INTEGER NOT NULL, `rankTier` TEXT NOT NULL, `status` TEXT NOT NULL, PRIMARY KEY(`friendId`))")
++        raw.execSQL("CREATE TABLE `blocked_players` (`playerKey` TEXT NOT NULL, `displayName` TEXT NOT NULL, `blockedAtMillis` INTEGER NOT NULL, PRIMARY KEY(`playerKey`))")
++        raw.execSQL("CREATE TABLE `academy_progress` (`lessonId` TEXT NOT NULL, `completed` INTEGER NOT NULL, `bestScore` INTEGER NOT NULL, PRIMARY KEY(`lessonId`))")
++        raw.execSQL("CREATE TABLE `world_tour_progress` (`cityId` TEXT NOT NULL, `carromWon` INTEGER NOT NULL, `poolWon` INTEGER NOT NULL, `rewardClaimed` INTEGER NOT NULL, PRIMARY KEY(`cityId`))")
++        raw.execSQL("CREATE TABLE `saved_highlights` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `gameMode` TEXT NOT NULL, `title` TEXT NOT NULL, `summary` TEXT NOT NULL, `savedAtMillis` INTEGER NOT NULL)")
++        raw.execSQL("CREATE TABLE `analytics_events` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `eventName` TEXT NOT NULL, `category` TEXT NOT NULL, `value` INTEGER NOT NULL, `createdAtMillis` INTEGER NOT NULL)")
++        raw.close()
++        return dbFile
++    }
++
++    @Test
++    fun migration3To4PreservesExistingPlayerAndCreatesAdTables() = runBlocking {
++        val context = ApplicationProvider.getApplicationContext<Context>()
++        val dbName = "migration_test_v3_to_v4.db"
++        createLegacyV3Database(context, dbName)
++
++        // Open through Room v4 strictly with explicit migrations (NO destructive fallback)
++        val roomDb = Room.databaseBuilder(context, GameDatabase::class.java, dbName)
++            .addMigrations(*GameDatabase.ALL_MIGRATIONS)
++            .allowMainThreadQueries()
++            .build()
++
++        try {
++            val dao = roomDb.gameDao()
++            val player = dao.getPlayer()
++            assertNotNull("Legacy v3 player must survive v3->v4 migration", player)
++            assertEquals("OldHero", player!!.username)
++            assertEquals("SA", player.countryCode)
++            assertEquals(25, player.level)
++            assertEquals(77777L, player.coins)
++            assertEquals(1350L, player.gems)
++            assertEquals(91, player.wins)
++            assertEquals(14, player.carromHighestStage)
++            assertEquals(19, player.poolHighestStage)
++            assertEquals("UCB-777777", player.playerCode)
++
++            // Verify legacy rows in other tables survived untouched
++            val rawCheck = roomDb.openHelper.readableDatabase
++            rawCheck.query("SELECT `upgradeLevel` FROM `owned_items` WHERE `itemId` = 'striker_ruby'").use { c ->
++                assertEquals(true, c.moveToFirst())
++                assertEquals(4, c.getInt(0))
++            }
++            rawCheck.query("SELECT `stars` FROM `career_stars` WHERE `key` = 'carrom_14'").use { c ->
++                assertEquals(true, c.moveToFirst())
++                assertEquals(3, c.getInt(0))
++            }
++            rawCheck.query("SELECT `opponentName`, `coinsDelta` FROM `match_history`").use { c ->
++                assertEquals(true, c.moveToFirst())
++                assertEquals("Karim", c.getString(0))
++                assertEquals(1500L, c.getLong(1))
++            }
++
++            // Verify new v4 tables work cleanly
++            dao.saveAdPolicy(AdPolicyEntity(id = 1, bannerEnabled = false, rewardedTodayCount = 2))
++            val savedPolicy = dao.getAdPolicy()
++            assertNotNull(savedPolicy)
++            assertEquals(false, savedPolicy!!.bannerEnabled)
++            assertEquals(2, savedPolicy.rewardedTodayCount)
++
++            dao.insertAdEvent(AdEventEntity(format = "BANNER", placement = "HOME_BANNER", eventType = "IMPRESSION"))
++            rawCheck.query("SELECT COUNT(*) FROM `ad_events`").use { c ->
++                assertEquals(true, c.moveToFirst())
++                assertEquals(1, c.getInt(0))
++            }
++        } finally {
++            roomDb.close()
++            context.deleteDatabase(dbName)
++        }
++    }
++
++    @Test
++    fun migration1To4AddsMissingColumnsAndPreservesLegacyRow() = runBlocking {
++        val context = ApplicationProvider.getApplicationContext<Context>()
++        val dbName = "migration_test_v1_to_v4.db"
++        val dbFile = context.getDatabasePath(dbName)
++        dbFile.parentFile?.mkdirs()
++        if (dbFile.exists()) dbFile.delete()
++
++        val raw = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
++        raw.version = 1
++        // Minimal v1 player_profile without newer expansion columns
++        raw.execSQL(
++            """
++            CREATE TABLE `player_profile` (
++                `id` INTEGER NOT NULL,
++                `username` TEXT NOT NULL,
++                `countryCode` TEXT NOT NULL,
++                `avatarId` TEXT NOT NULL,
++                `level` INTEGER NOT NULL,
++                `xp` INTEGER NOT NULL,
++                `coins` INTEGER NOT NULL,
++                `gems` INTEGER NOT NULL,
++                `wins` INTEGER NOT NULL,
++                `losses` INTEGER NOT NULL,
++                `rating` INTEGER NOT NULL,
++                `carromHighestStage` INTEGER NOT NULL,
++                `poolHighestStage` INTEGER NOT NULL,
++                `equippedCueId` TEXT NOT NULL,
++                `equippedStrikerId` TEXT NOT NULL,
++                `equippedTableId` TEXT NOT NULL,
++                `dailyStreakDay` INTEGER NOT NULL,
++                `lastDailyClaimDay` INTEGER NOT NULL,
++                `lastChestClaimMillis` INTEGER NOT NULL,
++                `queenPockets` INTEGER NOT NULL,
++                `eightBallWins` INTEGER NOT NULL,
++                `tournamentsWon` INTEGER NOT NULL,
++                `languageCode` TEXT NOT NULL,
++                `musicEnabled` INTEGER NOT NULL,
++                `musicVolume` REAL NOT NULL,
++                `sfxEnabled` INTEGER NOT NULL,
++                `sfxVolume` REAL NOT NULL,
++                `vibrationEnabled` INTEGER NOT NULL,
++                `aimGuideEnabled` INTEGER NOT NULL,
++                `graphicsLevel` INTEGER NOT NULL,
++                PRIMARY KEY(`id`)
++            )
++            """.trimIndent()
++        )
++        raw.execSQL(
++            """
++            INSERT INTO `player_profile` VALUES (
++                1, 'VeteranV1', 'EG', 'champion_1', 18, 900, 55555, 420,
++                37, 11, 1390, 9, 7, 'cue_classic', 'striker_classic', 'table_classic',
++                2, 19900, 1000, 5, 8, 1, 'ar', 1, 0.35, 1, 0.8, 1, 1, 2
++            )
++            """.trimIndent()
++        )
++        raw.execSQL("CREATE TABLE `owned_items` (`itemId` TEXT NOT NULL, `upgradeLevel` INTEGER NOT NULL, PRIMARY KEY(`itemId`))")
++        raw.execSQL("CREATE TABLE `career_stars` (`key` TEXT NOT NULL, `stars` INTEGER NOT NULL, PRIMARY KEY(`key`))")
++        raw.execSQL("CREATE TABLE `match_history` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `gameMode` TEXT NOT NULL, `opponentName` TEXT NOT NULL, `won` INTEGER NOT NULL, `playerScore` INTEGER NOT NULL, `opponentScore` INTEGER NOT NULL, `coinsDelta` INTEGER NOT NULL, `timestampMillis` INTEGER NOT NULL)")
++        raw.execSQL("CREATE TABLE `mission_progress` (`missionId` TEXT NOT NULL, `progress` INTEGER NOT NULL, `claimed` INTEGER NOT NULL, PRIMARY KEY(`missionId`))")
++        raw.execSQL("CREATE TABLE `local_friends` (`friendId` TEXT NOT NULL, `username` TEXT NOT NULL, `countryCode` TEXT NOT NULL, `level` INTEGER NOT NULL, `rankTier` TEXT NOT NULL, `status` TEXT NOT NULL, PRIMARY KEY(`friendId`))")
++        raw.close()
++
++        val roomDb = Room.databaseBuilder(context, GameDatabase::class.java, dbName)
++            .addMigrations(*GameDatabase.ALL_MIGRATIONS)
++            .allowMainThreadQueries()
++            .build()
++
++        try {
++            val player = roomDb.gameDao().getPlayer()
++            assertNotNull("Legacy v1 player must survive v1->v4 migration", player)
++            assertEquals("VeteranV1", player!!.username)
++            assertEquals(55555L, player.coins)
++            assertEquals(420L, player.gems)
++            assertEquals(18, player.level)
++            assertEquals(9, player.carromHighestStage)
++            assertEquals(1.0f, player.cameraSensitivity, 0.001f)
++            assertEquals("balls_pro", player.equippedBallSetId)
++        } finally {
++            roomDb.close()
++            context.deleteDatabase(dbName)
++        }
++    }
++}

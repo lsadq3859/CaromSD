@@ -10,8 +10,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,8 +39,6 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -82,6 +78,7 @@ import com.example.game.carrompool.CpShotCommand
 import com.example.game.carrompool.CpThemeId
 import com.example.game.carrompool.CpVisualParticle
 import com.example.ui.components.GoldenActionButton
+import com.example.ui.components.InMatchSettingsOverlay
 import com.example.ui.components.LuxuryCard
 import com.example.ui.theme.ArenaVoid
 import com.example.ui.theme.CairoFont
@@ -115,13 +112,21 @@ fun CarromPoolScreen(
     initialDifficulty: AiDifficulty = AiDifficulty.MEDIUM,
     strings: UiStrings,
     sound: SoundManager,
+    sfxEnabled: Boolean = true,
+    sfxVolume: Float = 0.8f,
+    musicEnabled: Boolean = true,
+    musicVolume: Float = 0.35f,
+    vibrationEnabled: Boolean = true,
+    initialAimGuideEnabled: Boolean = true,
+    onAudioChange: ((sfxEnabled: Boolean?, sfxVolume: Float?, musicEnabled: Boolean?, musicVolume: Float?, vibrationEnabled: Boolean?) -> Unit)? = null,
+    onAimGuideChange: ((Boolean) -> Unit)? = null,
     onExit: () -> Unit
 ) {
     var themeId by remember { mutableStateOf(initialThemeId) }
     val theme = CarromPoolThemes.byId(themeId)
     var difficulty by remember { mutableStateOf(initialDifficulty) }
     var state by remember { mutableStateOf(CarromPoolEngine.createInitialState(difficulty, theme.id.potLabel)) }
-    var aimGuideEnabled by remember { mutableStateOf(true) }
+    var aimGuideEnabled by remember(initialAimGuideEnabled) { mutableStateOf(initialAimGuideEnabled) }
     var showMenu by remember { mutableStateOf(false) }
     var showChat by remember { mutableStateOf(false) }
     var activeChatBubble by remember { mutableStateOf<String?>(null) }
@@ -378,7 +383,7 @@ fun CarromPoolScreen(
                                     c.consume()
                                     val pull = origin - c.position
                                     val len = hypot(pull.x, pull.y)
-                                    if (len > 10f) {
+                                    if (len > 6f) {
                                         aimAngle = atan2(pull.y, pull.x)
                                         aimPower = (len / (size.width * 0.34f)).coerceIn(0.08f, 1f)
                                     } else {
@@ -423,10 +428,10 @@ fun CarromPoolScreen(
                 invalid = !state.strikerValidPos,
                 onSlide = { t ->
                     if (state.isPlayerTurn && !state.isMoving && !state.gameOver) {
-                        val bucket = (t * 10).toInt()
+                        val bucket = (t * 14).toInt()
                         if (bucket != lastTickBucket) {
                             lastTickBucket = bucket
-                            sound.playButtonClick()
+                            sound.playSliderTick((t * 2f - 1f).coerceIn(-1f, 1f))
                         }
                         state = CarromPoolEngine.placeStriker(state, t)
                     }
@@ -520,161 +525,130 @@ fun CarromPoolScreen(
             }
         }
 
-        // In-Match Menu + 5-Theme Switcher + Settings + Documented Rules
+        // In-Match Settings + 5-Theme Switcher + Difficulty + Documented Rules
         if (showMenu && !state.gameOver) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.76f))
-                    .clickable { showMenu = false },
-                contentAlignment = Alignment.Center
-            ) {
-                LuxuryCard(
-                    modifier = Modifier
-                        .fillMaxWidth(0.90f)
-                        .clickable(enabled = false) {}
-                ) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+            InMatchSettingsOverlay(
+                title = "CARROM POOL – DISC GAME",
+                strings = strings,
+                sfxEnabled = sfxEnabled,
+                sfxVolume = sfxVolume,
+                musicEnabled = musicEnabled,
+                musicVolume = musicVolume,
+                vibrationEnabled = vibrationEnabled,
+                aimGuideEnabled = aimGuideEnabled,
+                onSfxChange = { enabled, vol ->
+                    sound.sfxEnabled = enabled
+                    sound.sfxVolume = vol
+                    onAudioChange?.invoke(enabled, vol, null, null, null)
+                },
+                onMusicChange = { enabled, vol ->
+                    sound.updateMusicState(enabled, vol)
+                    onAudioChange?.invoke(null, null, enabled, vol, null)
+                },
+                onVibrationChange = { enabled ->
+                    sound.vibrationEnabled = enabled
+                    onAudioChange?.invoke(null, null, null, null, enabled)
+                },
+                onAimGuideChange = { enabled ->
+                    aimGuideEnabled = enabled
+                    onAimGuideChange?.invoke(enabled)
+                },
+                onResume = { showMenu = false },
+                onRestart = {
+                    state = CarromPoolEngine.createInitialState(difficulty, theme.id.potLabel)
+                    trailPoints = emptyList()
+                    particles = emptyList()
+                    showMenu = false
+                },
+                onExit = onExit,
+                extraContent = {
+                    Text(
+                        text = if (strings.isRtl) "اختر ثيم الطاولة (5 ألوان)" else "Select Board Theme (5 Themes)",
+                        color = IvoryText,
+                        fontFamily = CairoFont,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            text = "CARROM POOL – DISC GAME",
-                            color = GoldBright,
-                            fontFamily = RajdhaniFont,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 19.sp
-                        )
-                        Text(
-                            text = if (strings.isRtl) "اختر ثيم الطاولة (5 ألوان)" else "Select Board Theme (5 Themes)",
-                            color = IvoryText,
-                            fontFamily = CairoFont,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            CarromPoolThemes.all.forEach { t ->
-                                val selected = t.id == themeId
-                                Box(
-                                    modifier = Modifier
-                                        .size(width = 58.dp, height = 58.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(Brush.verticalGradient(listOf(t.bgTop, t.bgMid)))
-                                        .border(if (selected) 3.dp else 1.5.dp, if (selected) GoldBright else Color.White.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
-                                        .clickable {
-                                            themeId = t.id
-                                            state = state.copy(potLabel = t.id.potLabel)
-                                            sound.playButtonClick()
-                                        }
-                                        .testTag("cp_theme_${t.id.id}"),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = if (strings.isRtl) t.id.labelAr.split(" ").first() else t.id.name.take(4),
-                                        color = Color.White,
-                                        fontFamily = CairoFont,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 10.sp,
-                                        textAlign = TextAlign.Center
+                        CarromPoolThemes.all.forEach { t ->
+                            val selected = t.id == themeId
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 58.dp, height = 58.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Brush.verticalGradient(listOf(t.bgTop, t.bgMid)))
+                                    .border(
+                                        if (selected) 3.dp else 1.5.dp,
+                                        if (selected) GoldBright else Color.White.copy(alpha = 0.45f),
+                                        RoundedCornerShape(14.dp)
                                     )
-                                }
+                                    .clickable {
+                                        themeId = t.id
+                                        state = state.copy(potLabel = t.id.potLabel)
+                                        sound.playButtonClick()
+                                    }
+                                    .testTag("cp_theme_${t.id.id}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (strings.isRtl) t.id.labelAr.split(" ").first() else t.id.name.take(4),
+                                    color = Color.White,
+                                    fontFamily = CairoFont,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp,
+                                    textAlign = TextAlign.Center
+                                )
                             }
                         }
-
-                        // Difficulty switch
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            AiDifficulty.entries.forEach { diff ->
-                                val active = difficulty == diff
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (active) GoldPrimary else ArenaVoid)
-                                        .border(1.dp, GoldPrimary, RoundedCornerShape(10.dp))
-                                        .clickable {
-                                            difficulty = diff
-                                            state = state.copy(difficulty = diff)
-                                            sound.playButtonClick()
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = if (strings.isRtl) diff.labelAr else diff.labelEn,
-                                        color = if (active) ArenaVoid else IvoryText,
-                                        fontFamily = CairoFont,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 11.sp
-                                    )
-                                }
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = if (strings.isRtl) "خط إرشاد التصويب" else "Aim Prediction Guide",
-                                color = IvoryText,
-                                fontFamily = CairoFont,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.sp
-                            )
-                            Switch(
-                                checked = aimGuideEnabled,
-                                onCheckedChange = { aimGuideEnabled = it },
-                                colors = SwitchDefaults.colors(checkedThumbColor = GoldBright, checkedTrackColor = EmeraldBright)
-                            )
-                        }
-
-                        Text(
-                            text = if (strings.isRtl) {
-                                "القواعد: 9 أبيض (أنت) • 9 أسود (الخصم) • 1 ملكة حمراء (+50 عند تغطيتها بقرصك). وضع محلي مستقل تماماً."
-                            } else {
-                                "Rules: 9 White (You) • 9 Black (AI) • 1 Red Queen (+50 on cover). Standalone local sandbox."
-                            },
-                            color = IvoryText.copy(alpha = 0.78f),
-                            fontFamily = CairoFont,
-                            fontSize = 11.sp,
-                            textAlign = TextAlign.Center
-                        )
-
-                        GoldenActionButton(
-                            text = strings.resume,
-                            isGreen = true,
-                            modifier = Modifier.fillMaxWidth(),
-                            testTag = "cp_resume_btn",
-                            onClick = { showMenu = false }
-                        )
-                        GoldenActionButton(
-                            text = strings.restart,
-                            leadingIcon = Icons.Default.Refresh,
-                            modifier = Modifier.fillMaxWidth(),
-                            testTag = "cp_restart_btn",
-                            onClick = {
-                                state = CarromPoolEngine.createInitialState(difficulty, theme.id.potLabel)
-                                trailPoints = emptyList()
-                                particles = emptyList()
-                                showMenu = false
-                            }
-                        )
-                        GoldenActionButton(
-                            text = strings.exit,
-                            modifier = Modifier.fillMaxWidth(),
-                            testTag = "cp_exit_btn",
-                            onClick = onExit
-                        )
                     }
+
+                    // Difficulty switch
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        AiDifficulty.entries.forEach { diff ->
+                            val active = difficulty == diff
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (active) GoldPrimary else ArenaVoid)
+                                    .border(1.dp, GoldPrimary, RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        difficulty = diff
+                                        state = state.copy(difficulty = diff)
+                                        sound.playButtonClick()
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (strings.isRtl) diff.labelAr else diff.labelEn,
+                                    color = if (active) ArenaVoid else IvoryText,
+                                    fontFamily = CairoFont,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = if (strings.isRtl) {
+                            "القواعد: 9 أبيض (أنت) • 9 أسود (الخصم) • 1 ملكة حمراء (+50 عند تغطيتها بقرصك). وضع محلي مستقل تماماً."
+                        } else {
+                            "Rules: 9 White (You) • 9 Black (AI) • 1 Red Queen (+50 on cover). Standalone local sandbox."
+                        },
+                        color = IvoryText.copy(alpha = 0.78f),
+                        fontFamily = CairoFont,
+                        fontSize = 11.sp,
+                        textAlign = TextAlign.Center
+                    )
                 }
-            }
+            )
         }
 
         // Local Victory / Defeat Celebration Overlay
@@ -922,15 +896,19 @@ private fun CpStrikerSliderBar(
                 .border(3.dp, theme.sliderTrim, RoundedCornerShape(17.dp))
                 .pointerInput(enabled) {
                     if (!enabled) return@pointerInput
-                    detectTapGestures { offset ->
-                        onSlide((offset.x / size.width).coerceIn(0f, 1f))
-                    }
-                }
-                .pointerInput(enabled) {
-                    if (!enabled) return@pointerInput
-                    detectHorizontalDragGestures { change, _ ->
-                        change.consume()
-                        onSlide((change.position.x / size.width).coerceIn(0f, 1f))
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        val w = size.width.toFloat().coerceAtLeast(1f)
+                        onSlide((down.position.x / w).coerceIn(0f, 1f))
+                        do {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.pressed }
+                            if (change != null) {
+                                change.consume()
+                                onSlide((change.position.x / w).coerceIn(0f, 1f))
+                            }
+                        } while (event.changes.any { it.pressed })
                     }
                 }
         )
