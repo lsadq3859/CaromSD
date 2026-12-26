@@ -1,0 +1,49 @@
+name: Build Owner Admin APK
+
+on:
+  push:
+    branches: [ main, master, owner-admin-app ]
+  pull_request:
+    branches: [ main, master, owner-admin-app ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      - name: Restore optional google-services.json from GitHub Secret
+        env:
+          OWNER_GOOGLE_SERVICES_JSON_B64: ${{ secrets.OWNER_GOOGLE_SERVICES_JSON_B64 }}
+        run: |
+          if [ -n "$OWNER_GOOGLE_SERVICES_JSON_B64" ]; then
+            echo "$OWNER_GOOGLE_SERVICES_JSON_B64" | base64 -d > app/google-services.json
+            echo "google-services.json restored from secret."
+          else
+            echo "No OWNER_GOOGLE_SERVICES_JSON_B64 secret set; building shell APK without live Firebase config."
+          fi
+
+      - name: Assemble Owner Debug APK
+        run: ./gradlew :app:assembleDebug --console=plain
+
+      - name: Upload Owner Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: owner-admin-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
