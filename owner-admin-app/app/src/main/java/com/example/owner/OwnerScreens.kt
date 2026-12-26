@@ -206,8 +206,8 @@ private fun SignInScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Image(
-                    painter = painterResource(id = R.drawable.owner_crown_icon),
-                    contentDescription = "شعار لوحة المالك",
+                    painter = painterResource(id = R.drawable.owner_admin_red_badge),
+                    contentDescription = "شعار مدير الهدايا الخاص بالمالك",
                     modifier = Modifier
                         .size(92.dp)
                         .clip(RoundedCornerShape(22.dp)),
@@ -215,7 +215,7 @@ private fun SignInScreen(
                 )
                 Spacer(modifier = Modifier.height(16.dp))
                 Text(
-                    text = "لوحة المالك الخاصة",
+                    text = "مدير الهدايا - خاص بالمالك",
                     style = MaterialTheme.typography.headlineSmall,
                     color = GoldBright,
                     textAlign = TextAlign.Center
@@ -335,13 +335,7 @@ private fun SignInScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(18.dp))
-                Text(
-                    text = "إعداد وتطوير صادق الظاهري",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = GoldBright.copy(alpha = 0.85f),
-                    fontWeight = FontWeight.SemiBold
-                )
+                Spacer(modifier = Modifier.height(6.dp))
             }
         }
     }
@@ -381,7 +375,7 @@ private fun OwnerDashboardScreen(
                 title = {
                     Column {
                         Text(
-                            text = "لوحة المالك",
+                            text = "مدير الهدايا (خاص بالمالك)",
                             style = MaterialTheme.typography.titleMedium,
                             color = GoldBright
                         )
@@ -767,17 +761,6 @@ private fun SendGiftTab(
             }
         }
 
-        item {
-            Text(
-                text = "إعداد وتطوير صادق الظاهري",
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 8.dp),
-                textAlign = TextAlign.Center,
-                style = MaterialTheme.typography.bodySmall,
-                color = GoldBright.copy(alpha = 0.8f)
-            )
-        }
     }
 }
 

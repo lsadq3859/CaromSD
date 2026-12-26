@@ -1,14 +1,15 @@
-name: Android Build & Unit Tests
+name: Build Both APKs (Game & Owner)
 
 on:
   push:
-    branches: [ main, master, phase-1-foundation, ceramic-carrom, ceramic-carrom-hd ]
+    branches: [ main, master, phase-1-foundation, ceramic-carrom, ceramic-carrom-hd, owner-admin-app ]
   pull_request:
-    branches: [ main, master, phase-1-foundation, ceramic-carrom, ceramic-carrom-hd ]
+    branches: [ main, master, phase-1-foundation, ceramic-carrom, ceramic-carrom-hd, owner-admin-app ]
   workflow_dispatch:
 
 jobs:
-  build:
+  build-game-distribution:
+    name: Build Player Game (Carrom & Billiards)
     runs-on: ubuntu-latest
 
     steps:
@@ -39,12 +40,59 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Run unit tests and assemble Debug APK
-        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug
+      - name: Test and assemble Player Game APK
+        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --console=plain
 
-      - name: Upload Debug APK
+      - name: Rename Game APK clearly
+        run: cp app/build/outputs/apk/debug/app-debug.apk CarromBilliards-Game-Distribution.apk
+
+      - name: Upload Player Game APK
         uses: actions/upload-artifact@v4
         with:
-          name: app-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: CarromBilliards-Game-Distribution-APK
+          path: CarromBilliards-Game-Distribution.apk
+          if-no-files-found: error
+
+  build-owner-private-app:
+    name: Build Owner App (Gift Manager)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Make owner gradlew executable
+        run: chmod +x ./owner-admin-app/gradlew
+
+      - name: Restore optional owner google-services.json from Secret
+        env:
+          OWNER_GOOGLE_SERVICES_JSON_B64: ${{ secrets.OWNER_GOOGLE_SERVICES_JSON_B64 }}
+        run: |
+          if [ -n "$OWNER_GOOGLE_SERVICES_JSON_B64" ]; then
+            echo "$OWNER_GOOGLE_SERVICES_JSON_B64" | base64 -d > owner-admin-app/app/google-services.json
+            echo "Owner google-services.json restored from secret."
+          else
+            echo "No OWNER_GOOGLE_SERVICES_JSON_B64 secret set; building shell APK without live Firebase config."
+          fi
+
+      - name: Test and assemble Owner Gift Manager APK
+        run: ./owner-admin-app/gradlew -p owner-admin-app :app:testDebugUnitTest :app:assembleDebug --console=plain --no-configuration-cache
+
+      - name: Rename Owner APK clearly
+        run: cp owner-admin-app/app/build/outputs/apk/debug/app-debug.apk GiftManager-Owner-Private.apk
+
+      - name: Upload Owner Gift Manager APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: GiftManager-Owner-Private-APK
+          path: GiftManager-Owner-Private.apk
           if-no-files-found: error

@@ -479,19 +479,37 @@ fun SettingsScreen(
                                 )
                             }
                         }
+                    }
+                }
+
+                // Dedicated About the Game card
+                LuxuryCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         Text(
-                            text = "Version 2.0 • Ultimate Carrom & Billiards Global Edition",
+                            text = if (strings.isRtl) "حول اللعبة" else "About the Game",
+                            color = GoldBright,
+                            fontFamily = CairoFont,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp
+                        )
+                        Text(
+                            text = "Version 2.0 • Carrom & Billiards",
                             color = if (state.isSignedIn) EmeraldBright else MutedBlueText,
                             fontFamily = CairoFont,
-                            fontSize = 11.sp
+                            fontSize = 12.sp
                         )
                         Text(
                             text = "إعداد وتطوير صادق الظاهري",
                             color = GoldBright,
                             fontFamily = CairoFont,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                            modifier = Modifier.testTag("developer_credit_settings")
+                            fontSize = 13.sp,
+                            modifier = Modifier.testTag("developer_credit_about")
                         )
                     }
                 }

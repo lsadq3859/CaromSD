@@ -386,23 +386,6 @@ fun HomeScreen(
                     )
                 }
 
-                Spacer(Modifier.height(10.dp))
-
-                Text(
-                    text = "إعداد وتطوير صادق الظاهري",
-                    color = GoldBright.copy(alpha = 0.90f),
-                    fontFamily = CairoFont,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp,
-                    modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(ArenaVoid.copy(alpha = 0.60f))
-                        .border(1.dp, GoldPrimary.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                        .padding(horizontal = 14.dp, vertical = 4.dp)
-                        .testTag("developer_credit_home")
-                )
-
                 Spacer(Modifier.height(8.dp))
             }
 

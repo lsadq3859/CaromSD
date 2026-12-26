@@ -18,6 +18,17 @@ local.properties
 debug.keystore
 debug.keystore.base64
 app/google-services.json
+owner-admin-app/app/google-services.json
+owner-admin-app/build/
+owner-admin-app/app/build/
+owner-admin-app/.gradle/
+owner-admin-app/debug.keystore
+owner-admin-app/debug.keystore.base64
+owner-admin-app/.env
+owner-admin-app/local.properties
+app/build/
+*.apk
+*.aab
 .android-preview/
 *-debug.log
 *.zip

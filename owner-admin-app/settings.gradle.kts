@@ -24,6 +24,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Carrom Owner Admin"
+rootProject.name = "Gift Manager Owner"
 
 include(":app")

@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/owner_crown_icon"
+        android:drawable="@drawable/owner_admin_red_badge"
         android:gravity="center" />
 </layer-list>

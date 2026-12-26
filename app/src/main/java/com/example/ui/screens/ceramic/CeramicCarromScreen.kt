@@ -300,13 +300,6 @@ fun CeramicCarromScreen(
                         fontWeight = FontWeight.Bold,
                         fontSize = 18.sp
                     )
-                    Text(
-                        text = "إعداد وتطوير صادق الظاهري",
-                        color = GoldBright.copy(alpha = 0.85f),
-                        fontFamily = CairoFont,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 10.sp
-                    )
                 }
 
                 CeramicHudPlayer(
