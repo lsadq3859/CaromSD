@@ -6,6 +6,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -15,6 +16,7 @@ import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
 import com.example.game.ceramic.CERAMIC_BASELINE_MAX_X
 import com.example.game.ceramic.CERAMIC_BASELINE_MIN_X
@@ -31,14 +33,16 @@ import com.example.game.ceramic.CeramicParticle
 import com.example.game.ceramic.CeramicTheme
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 
-// Subtle static boric-powder sheen specks so the ceramic board feels authentically dusted & glassy
-private val powderSpecks = List(48) { idx ->
-    val sx = ((idx * 173 + 91) % 780) + 110f
-    val sy = ((idx * 257 + 47) % 780) + 110f
-    val r = 1.1f + (idx % 3) * 0.7f
-    Triple(sx, sy, r)
+// Realistic boric-powder micro-specks dusted unevenly across the glossy ceramic slab
+private val powderSpecks = List(78) { idx ->
+    val sx = ((idx * 173 + 91) % 790) + 105f
+    val sy = ((idx * 257 + 47) % 790) + 105f
+    val r = 0.9f + (idx % 4) * 0.65f
+    val a = 0.08f + (idx % 5) * 0.025f
+    floatArrayOf(sx, sy, r, a)
 }
 
 @Composable
@@ -65,199 +69,357 @@ fun CeramicBoardCanvas(
         val framePx = CERAMIC_FRAME_MARGIN * s
         val innerSize = (CERAMIC_BOARD_SIZE - CERAMIC_FRAME_MARGIN * 2f) * s
 
-        // 1. Heavy drop shadow under wooden ceramic table frame
+        // 1. Deep multi-layered ambient shadow beneath wooden ceramic table frame
         drawRoundRect(
-            color = Color.Black.copy(alpha = 0.68f),
-            topLeft = Offset(ox + 3f, oy + 12f),
+            color = Color.Black.copy(alpha = 0.42f),
+            topLeft = Offset(ox + 2f * s, oy + 20f * s),
+            size = Size(boardPx, boardPx),
+            cornerRadius = CornerRadius(30f * s, 30f * s)
+        )
+        drawRoundRect(
+            color = Color.Black.copy(alpha = 0.65f),
+            topLeft = Offset(ox + 3f * s, oy + 11f * s),
             size = Size(boardPx, boardPx),
             cornerRadius = CornerRadius(24f * s, 24f * s)
         )
 
-        // 2. Thick warm polished mahogany/teak wooden outer rails (matches video!)
+        // 2. Thick polished mahogany/teak outer rails with realistic wood grain
+        val outerPath = Path().apply {
+            addRoundRect(
+                RoundRect(
+                    left = ox,
+                    top = oy,
+                    right = ox + boardPx,
+                    bottom = oy + boardPx,
+                    cornerRadius = CornerRadius(24f * s, 24f * s)
+                )
+            )
+        }
         drawRoundRect(
             brush = Brush.linearGradient(
-                listOf(theme.railHighlight, theme.railMid, theme.railDark),
+                listOf(theme.railHighlight, theme.railMid, theme.railDark, theme.railMid),
                 start = Offset(ox, oy),
                 end = Offset(ox + boardPx, oy + boardPx)
             ),
             topLeft = Offset(ox, oy),
             size = Size(boardPx, boardPx),
-            cornerRadius = CornerRadius(22f * s, 22f * s)
+            cornerRadius = CornerRadius(24f * s, 24f * s)
         )
-
-        // Subtle beveled top sheen along wooden frame edges
-        drawRoundRect(
-            color = theme.bracketColor.copy(alpha = 0.68f),
-            topLeft = Offset(ox + 6f * s, oy + 6f * s),
-            size = Size(boardPx - 12f * s, boardPx - 12f * s),
-            cornerRadius = CornerRadius(19f * s, 19f * s),
-            style = Stroke(width = 2.6f * s)
-        )
-
-        // Metallic corner reinforcement straps (seen at the wooden frame corners in video)
-        val strapLen = 78f * s
-        val strapStroke = 6f * s
-        val corners = listOf(
-            Offset(ox + 8f * s, oy + 8f * s) to Pair(1f, 1f),
-            Offset(ox + boardPx - 8f * s, oy + 8f * s) to Pair(-1f, 1f),
-            Offset(ox + 8f * s, oy + boardPx - 8f * s) to Pair(1f, -1f),
-            Offset(ox + boardPx - 8f * s, oy + boardPx - 8f * s) to Pair(-1f, -1f)
-        )
-        corners.forEach { (pt, dir) ->
-            drawLine(theme.bracketColor.copy(alpha = 0.85f), pt, Offset(pt.x + dir.first * strapLen, pt.y), strapStroke, StrokeCap.Round)
-            drawLine(theme.bracketColor.copy(alpha = 0.85f), pt, Offset(pt.x, pt.y + dir.second * strapLen), strapStroke, StrokeCap.Round)
+        clipPath(outerPath) {
+            // Subtle wood-grain streaks running across the rails
+            for (g in 0 until 24) {
+                val pos = (g + 0.5f) * (boardPx / 24f)
+                drawLine(
+                    color = Color.Black.copy(alpha = if (g % 3 == 0) 0.14f else 0.06f),
+                    start = Offset(ox, oy + pos),
+                    end = Offset(ox + boardPx, oy + pos),
+                    strokeWidth = (if (g % 4 == 0) 2.8f else 1.5f) * s
+                )
+                drawLine(
+                    color = Color.White.copy(alpha = 0.045f),
+                    start = Offset(ox + pos, oy),
+                    end = Offset(ox + pos, oy + boardPx),
+                    strokeWidth = 1.4f * s
+                )
+            }
+            // Top-left bevel highlight along wooden rail
+            drawLine(
+                color = Color.White.copy(alpha = 0.24f),
+                start = Offset(ox + 20f * s, oy + 4f * s),
+                end = Offset(ox + boardPx - 20f * s, oy + 4f * s),
+                strokeWidth = 3.2f * s,
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = Color.White.copy(alpha = 0.16f),
+                start = Offset(ox + 4f * s, oy + 20f * s),
+                end = Offset(ox + 4f * s, oy + boardPx - 20f * s),
+                strokeWidth = 3.0f * s,
+                cap = StrokeCap.Round
+            )
         }
 
-        // 3. Recessed glossy dark teal ceramic / glass-like playing slab
+        // Mitered rail corner seams
+        val miterAlpha = 0.45f
+        drawLine(Color.Black.copy(alpha = miterAlpha), Offset(ox + 12f * s, oy + 12f * s), Offset(ox + framePx, oy + framePx), 2.2f * s)
+        drawLine(Color.Black.copy(alpha = miterAlpha), Offset(ox + boardPx - 12f * s, oy + 12f * s), Offset(ox + boardPx - framePx, oy + framePx), 2.2f * s)
+        drawLine(Color.Black.copy(alpha = miterAlpha), Offset(ox + 12f * s, oy + boardPx - 12f * s), Offset(ox + framePx, oy + boardPx - framePx), 2.2f * s)
+        drawLine(Color.Black.copy(alpha = miterAlpha), Offset(ox + boardPx - 12f * s, oy + boardPx - 12f * s), Offset(ox + boardPx - framePx, oy + boardPx - framePx), 2.2f * s)
+
+        // Recessed brass fillet trim around frame perimeter
+        drawRoundRect(
+            color = theme.bracketColor.copy(alpha = 0.72f),
+            topLeft = Offset(ox + 7f * s, oy + 7f * s),
+            size = Size(boardPx - 14f * s, boardPx - 14f * s),
+            cornerRadius = CornerRadius(20f * s, 20f * s),
+            style = Stroke(width = 2.4f * s)
+        )
+
+        // Brushed metallic corner reinforcement brackets with 3D brass rivets
+        val strapLen = 84f * s
+        val strapStroke = 7.2f * s
+        val corners = listOf(
+            Offset(ox + 9f * s, oy + 9f * s) to Pair(1f, 1f),
+            Offset(ox + boardPx - 9f * s, oy + 9f * s) to Pair(-1f, 1f),
+            Offset(ox + 9f * s, oy + boardPx - 9f * s) to Pair(1f, -1f),
+            Offset(ox + boardPx - 9f * s, oy + boardPx - 9f * s) to Pair(-1f, -1f)
+        )
+        corners.forEach { (pt, dir) ->
+            val endH = Offset(pt.x + dir.first * strapLen, pt.y)
+            val endV = Offset(pt.x, pt.y + dir.second * strapLen)
+            drawLine(Color.Black.copy(alpha = 0.45f), Offset(pt.x, pt.y + 2.5f * s), Offset(endH.x, endH.y + 2.5f * s), strapStroke + 1f * s, StrokeCap.Round)
+            drawLine(theme.bracketColor, pt, endH, strapStroke, StrokeCap.Round)
+            drawLine(theme.bracketColor, pt, endV, strapStroke, StrokeCap.Round)
+            drawLine(Color.White.copy(alpha = 0.55f), pt, endH, 2.0f * s, StrokeCap.Round)
+            drawLine(Color.White.copy(alpha = 0.45f), pt, endV, 2.0f * s, StrokeCap.Round)
+            // Corner brass rivets
+            listOf(
+                Offset(pt.x + dir.first * 26f * s, pt.y),
+                Offset(pt.x + dir.first * 62f * s, pt.y),
+                Offset(pt.x, pt.y + dir.second * 26f * s),
+                Offset(pt.x, pt.y + dir.second * 62f * s)
+            ).forEach { rv ->
+                drawCircle(Color(0xFF4A3310), 4.2f * s, rv)
+                drawCircle(Color(0xFFFFE082), 2.4f * s, Offset(rv.x - 0.8f * s, rv.y - 0.8f * s))
+            }
+        }
+
+        // 3. Recessed ultra-glossy glazed ceramic / glass playing slab
         val tileTL = Offset(ox + framePx, oy + framePx)
+        val slabPath = Path().apply {
+            addRoundRect(
+                RoundRect(
+                    left = tileTL.x,
+                    top = tileTL.y,
+                    right = tileTL.x + innerSize,
+                    bottom = tileTL.y + innerSize,
+                    cornerRadius = CornerRadius(14f * s, 14f * s)
+                )
+            )
+        }
         drawRoundRect(
             brush = Brush.radialGradient(
                 colors = listOf(theme.tileLight, theme.tileMid, theme.tileDark),
-                center = Offset(tx(CERAMIC_BOARD_SIZE * 0.44f), ty(CERAMIC_BOARD_SIZE * 0.36f)),
-                radius = innerSize * 0.85f
+                center = Offset(tx(CERAMIC_BOARD_SIZE * 0.42f), ty(CERAMIC_BOARD_SIZE * 0.34f)),
+                radius = innerSize * 0.90f
             ),
             topLeft = tileTL,
             size = Size(innerSize, innerSize),
-            cornerRadius = CornerRadius(12f * s, 12f * s)
+            cornerRadius = CornerRadius(14f * s, 14f * s)
         )
 
-        // Subtle overhead ceramic reflection sheen band (authentic glazed glass reflection!)
-        rotate(degrees = -22f, pivot = Offset(tx(500f), ty(500f))) {
-            drawRect(
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        Color.White.copy(alpha = 0.08f),
-                        Color.White.copy(alpha = 0.025f),
-                        Color.Transparent
-                    ),
-                    start = Offset(tx(240f), ty(0f)),
-                    end = Offset(tx(540f), ty(1000f))
+        clipPath(slabPath) {
+            // Soft overhead lamp glow on ceramic glaze
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color.White.copy(alpha = 0.14f), Color.Transparent),
+                    center = Offset(tx(430f), ty(330f)),
+                    radius = innerSize * 0.50f
                 ),
-                topLeft = Offset(tx(220f), ty(80f)),
-                size = Size(320f * s, 840f * s)
+                radius = innerSize * 0.50f,
+                center = Offset(tx(430f), ty(330f))
             )
+
+            // Twin diagonal glazed glass specular sheen bands
+            rotate(degrees = -22f, pivot = Offset(tx(500f), ty(500f))) {
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Color.White.copy(alpha = 0.10f),
+                            Color.White.copy(alpha = 0.03f),
+                            Color.Transparent
+                        ),
+                        start = Offset(tx(220f), ty(0f)),
+                        end = Offset(tx(500f), ty(1000f))
+                    ),
+                    topLeft = Offset(tx(200f), ty(20f)),
+                    size = Size(300f * s, 960f * s)
+                )
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Color.White.copy(alpha = 0.055f),
+                            Color.Transparent
+                        ),
+                        start = Offset(tx(620f), ty(0f)),
+                        end = Offset(tx(730f), ty(1000f))
+                    ),
+                    topLeft = Offset(tx(610f), ty(20f)),
+                    size = Size(120f * s, 960f * s)
+                )
+            }
+
+            // Realistic recessed inner wall shadows cast by all 4 thick wooden cushions
+            drawRect(
+                brush = Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.42f), Color.Transparent)),
+                topLeft = tileTL,
+                size = Size(innerSize, 34f * s)
+            )
+            drawRect(
+                brush = Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.34f), Color.Transparent)),
+                topLeft = tileTL,
+                size = Size(30f * s, innerSize)
+            )
+            drawRect(
+                brush = Brush.horizontalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.28f))),
+                topLeft = Offset(tileTL.x + innerSize - 26f * s, tileTL.y),
+                size = Size(26f * s, innerSize)
+            )
+            drawRect(
+                brush = Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.28f))),
+                topLeft = Offset(tileTL.x, tileTL.y + innerSize - 26f * s),
+                size = Size(innerSize, 26f * s)
+            )
+
+            // Fine boric-powder dusting specks
+            powderSpecks.forEach { sp ->
+                drawCircle(
+                    color = Color.White.copy(alpha = sp[3]),
+                    radius = sp[2] * s,
+                    center = Offset(tx(sp[0]), ty(sp[1]))
+                )
+            }
         }
 
-        // Faint recessed inner cushion shadow cast onto ceramic surface by the thick rails
+        // Crisp inner bevel frame rim right where wood meets ceramic
         drawRoundRect(
-            color = Color.Black.copy(alpha = 0.36f),
+            color = theme.bracketColor.copy(alpha = 0.32f),
             topLeft = tileTL,
             size = Size(innerSize, innerSize),
-            cornerRadius = CornerRadius(12f * s, 12f * s),
-            style = Stroke(width = 14f * s)
-        )
-
-        // Fine ceramic boric-powder dusting specks
-        powderSpecks.forEach { (px, py, r) ->
-            drawCircle(
-                color = Color.White.copy(alpha = 0.14f),
-                radius = r * s,
-                center = Offset(tx(px), ty(py))
-            )
-        }
-
-        // 4. Crisp white painted geometric markings (matching the reference video!)
-        val lineCol = theme.lineColor.copy(alpha = 0.82f)
-        val thinLine = 2.6f * s
-        val boldLine = 3.6f * s
-
-        // Outer square painted border inside the slab
-        drawRoundRect(
-            color = lineCol.copy(alpha = 0.45f),
-            topLeft = Offset(tx(CERAMIC_FRAME_MARGIN + 22f), ty(CERAMIC_FRAME_MARGIN + 22f)),
-            size = Size((CERAMIC_BOARD_SIZE - (CERAMIC_FRAME_MARGIN + 22f) * 2f) * s, (CERAMIC_BOARD_SIZE - (CERAMIC_FRAME_MARGIN + 22f) * 2f) * s),
-            cornerRadius = CornerRadius(10f * s, 10f * s),
+            cornerRadius = CornerRadius(14f * s, 14f * s),
             style = Stroke(width = 2.0f * s)
         )
 
-        // Center double target circles (crisp Pakistani ceramic board center!)
+        // 4. Crisp enameled white geometric markings with subtle engraved under-shadow
+        val lineCol = theme.lineColor.copy(alpha = 0.90f)
+        val lineShadow = Color.Black.copy(alpha = 0.28f)
+        val thinLine = 2.8f * s
+        val boldLine = 4.0f * s
+
+        // Outer square painted border inside slab
+        drawRoundRect(
+            color = lineCol.copy(alpha = 0.48f),
+            topLeft = Offset(tx(CERAMIC_FRAME_MARGIN + 22f), ty(CERAMIC_FRAME_MARGIN + 22f)),
+            size = Size(
+                (CERAMIC_BOARD_SIZE - (CERAMIC_FRAME_MARGIN + 22f) * 2f) * s,
+                (CERAMIC_BOARD_SIZE - (CERAMIC_FRAME_MARGIN + 22f) * 2f) * s
+            ),
+            cornerRadius = CornerRadius(10f * s, 10f * s),
+            style = Stroke(width = 2.2f * s)
+        )
+
+        // Center double target circles (expanded to frame the bigger 26f realistic coins!)
         val cx = tx(CERAMIC_BOARD_SIZE / 2f)
         val cy = ty(CERAMIC_BOARD_SIZE / 2f)
-        drawCircle(lineCol, 128f * s, Offset(cx, cy), style = Stroke(boldLine))
-        drawCircle(lineCol.copy(alpha = 0.55f), 116f * s, Offset(cx, cy), style = Stroke(thinLine))
-        drawCircle(lineCol, 34f * s, Offset(cx, cy), style = Stroke(boldLine))
-        drawCircle(Color(0xFFE53935).copy(alpha = 0.65f), 26f * s, Offset(cx, cy), style = Stroke(2.2f * s))
+        drawCircle(lineShadow, 152f * s, Offset(cx, cy + 1.5f * s), style = Stroke(boldLine + 1f * s))
+        drawCircle(lineCol, 152f * s, Offset(cx, cy), style = Stroke(boldLine))
+        drawCircle(lineCol.copy(alpha = 0.58f), 138f * s, Offset(cx, cy), style = Stroke(thinLine))
+        drawCircle(lineCol.copy(alpha = 0.30f), 145f * s, Offset(cx, cy), style = Stroke(1.4f * s))
+        drawCircle(lineCol, 38f * s, Offset(cx, cy), style = Stroke(boldLine))
+        drawCircle(Color(0xFFE53935).copy(alpha = 0.78f), 29f * s, Offset(cx, cy), style = Stroke(2.6f * s))
 
-        // 4 crisp white horizontal/vertical baselines with circular end rings
+        // 4 crisp white horizontal & vertical baselines with open circular end caps
         val bMin = CERAMIC_BASELINE_MIN_X
         val bMax = CERAMIC_BASELINE_MAX_X
-        val bandHalf = 22f
+        val bandHalf = 23f
         listOf(CERAMIC_BASELINE_Y, CERAMIC_OPPONENT_BASELINE_Y).forEach { by ->
+            drawLine(lineShadow, Offset(tx(bMin), ty(by - bandHalf + 1.5f)), Offset(tx(bMax), ty(by - bandHalf + 1.5f)), boldLine)
             drawLine(lineCol, Offset(tx(bMin), ty(by - bandHalf)), Offset(tx(bMax), ty(by - bandHalf)), boldLine)
+            drawLine(lineShadow, Offset(tx(bMin), ty(by + bandHalf + 1.5f)), Offset(tx(bMax), ty(by + bandHalf + 1.5f)), boldLine)
             drawLine(lineCol, Offset(tx(bMin), ty(by + bandHalf)), Offset(tx(bMax), ty(by + bandHalf)), boldLine)
-            // White open end-cap rings (matching video!)
-            drawCircle(theme.tileMid, bandHalf * s, Offset(tx(bMin), ty(by)))
-            drawCircle(lineCol, bandHalf * s, Offset(tx(bMin), ty(by)), style = Stroke(boldLine))
-            drawCircle(Color(0xFFE53935).copy(alpha = 0.85f), (bandHalf * 0.44f) * s, Offset(tx(bMin), ty(by)))
-            drawCircle(theme.tileMid, bandHalf * s, Offset(tx(bMax), ty(by)))
-            drawCircle(lineCol, bandHalf * s, Offset(tx(bMax), ty(by)), style = Stroke(boldLine))
-            drawCircle(Color(0xFFE53935).copy(alpha = 0.85f), (bandHalf * 0.44f) * s, Offset(tx(bMax), ty(by)))
+            listOf(bMin, bMax).forEach { bx ->
+                val endC = Offset(tx(bx), ty(by))
+                drawCircle(theme.tileMid, bandHalf * s, endC)
+                drawCircle(lineShadow, bandHalf * s, Offset(endC.x, endC.y + 1.5f * s), style = Stroke(boldLine))
+                drawCircle(lineCol, bandHalf * s, endC, style = Stroke(boldLine))
+                drawCircle(Color(0xFFE53935), (bandHalf * 0.48f) * s, endC)
+                drawCircle(Color.White.copy(alpha = 0.45f), (bandHalf * 0.16f) * s, Offset(endC.x - 3f * s, endC.y - 3f * s))
+            }
         }
-        // Subtle vertical side lines for authentic symmetrical Pakistani table look
         listOf(CERAMIC_OPPONENT_BASELINE_Y, CERAMIC_BASELINE_Y).forEach { bx ->
-            drawLine(lineCol.copy(alpha = 0.55f), Offset(tx(bx - bandHalf), ty(bMin)), Offset(tx(bx - bandHalf), ty(bMax)), thinLine)
-            drawLine(lineCol.copy(alpha = 0.55f), Offset(tx(bx + bandHalf), ty(bMin)), Offset(tx(bx + bandHalf), ty(bMax)), thinLine)
+            drawLine(lineCol.copy(alpha = 0.52f), Offset(tx(bx - bandHalf), ty(bMin)), Offset(tx(bx - bandHalf), ty(bMax)), thinLine)
+            drawLine(lineCol.copy(alpha = 0.52f), Offset(tx(bx + bandHalf), ty(bMin)), Offset(tx(bx + bandHalf), ty(bMax)), thinLine)
         }
 
-        // Crisp white diagonal corner arrows pointing straight to the 4 corner pockets
+        // Crisp white diagonal corner arrows pointing cleanly into all 4 wide pockets
         val arrows = listOf(
-            Pair(Offset(295f, 295f), Offset(138f, 138f)),
-            Pair(Offset(705f, 295f), Offset(862f, 138f)),
-            Pair(Offset(295f, 705f), Offset(138f, 862f)),
-            Pair(Offset(705f, 705f), Offset(862f, 862f))
+            Pair(Offset(315f, 315f), Offset(146f, 146f)),
+            Pair(Offset(685f, 315f), Offset(854f, 146f)),
+            Pair(Offset(315f, 685f), Offset(146f, 854f)),
+            Pair(Offset(685f, 685f), Offset(854f, 854f))
         )
         arrows.forEach { (start, end) ->
             val sp = Offset(tx(start.x), ty(start.y))
             val ep = Offset(tx(end.x), ty(end.y))
-            drawLine(lineCol.copy(alpha = 0.78f), sp, ep, thinLine, StrokeCap.Round)
-            // Small chevron arrowhead pointing into pocket
+            drawLine(lineShadow, Offset(sp.x, sp.y + 1.5f * s), Offset(ep.x, ep.y + 1.5f * s), thinLine + 0.6f * s, StrokeCap.Round)
+            drawLine(lineCol.copy(alpha = 0.85f), sp, ep, thinLine, StrokeCap.Round)
             val dx = end.x - start.x
             val dy = end.y - start.y
-            val len = kotlin.math.hypot(dx, dy).coerceAtLeast(1f)
+            val len = hypot(dx, dy).coerceAtLeast(1f)
             val ux = dx / len
             val uy = dy / len
             val px = -uy
             val py = ux
-            val headLen = 26f * s
-            val headW = 14f * s
-            val tip = ep
+            val headLen = 28f * s
+            val headW = 15f * s
             val left = Offset(ep.x - ux * headLen + px * headW, ep.y - uy * headLen + py * headW)
             val right = Offset(ep.x - ux * headLen - px * headW, ep.y - uy * headLen - py * headW)
             val arrowPath = Path().apply {
                 moveTo(left.x, left.y)
-                lineTo(tip.x, tip.y)
+                lineTo(ep.x, ep.y)
                 lineTo(right.x, right.y)
             }
             drawPath(arrowPath, lineCol, style = Stroke(thinLine, cap = StrokeCap.Round))
-            // Mid decorative target circle along diagonal (seen in video!)
-            drawCircle(lineCol.copy(alpha = 0.7f), 20f * s, Offset(tx((start.x + end.x) * 0.56f), ty((start.y + end.y) * 0.56f)), style = Stroke(thinLine))
+            // Mid diagonal decorative circle target
+            drawCircle(
+                lineCol.copy(alpha = 0.78f),
+                22f * s,
+                Offset(tx((start.x + end.x) * 0.56f), ty((start.y + end.y) * 0.56f)),
+                style = Stroke(thinLine)
+            )
+            drawCircle(
+                Color(0xFFE53935).copy(alpha = 0.55f),
+                8f * s,
+                Offset(tx((start.x + end.x) * 0.56f), ty((start.y + end.y) * 0.56f))
+            )
         }
 
-        // 5. Four wide deep corner pockets with brass/mahogany collar
+        // 5. Four wide deep corner pockets with brass collar & recessed inner rim
         CeramicCarromEngine.pockets.forEach { (px, py) ->
             val c = Offset(tx(px), ty(py))
-            drawCircle(theme.railDark, (CERAMIC_POCKET_RADIUS + 6f) * s, c)
-            drawCircle(theme.bracketColor.copy(alpha = 0.5f), (CERAMIC_POCKET_RADIUS + 5f) * s, c, style = Stroke(2.2f * s))
+            val pr = CERAMIC_POCKET_RADIUS * s
+            drawCircle(theme.railDark, pr + 8f * s, c)
+            drawCircle(
+                brush = Brush.linearGradient(
+                    listOf(theme.bracketColor, Color(0xFF7D581B), theme.bracketColor.copy(alpha = 0.65f)),
+                    start = Offset(c.x - pr, c.y - pr),
+                    end = Offset(c.x + pr, c.y + pr)
+                ),
+                radius = pr + 5.5f * s,
+                center = c,
+                style = Stroke(3.2f * s)
+            )
             drawCircle(
                 Brush.radialGradient(
-                    listOf(Color(0xFF000000), Color(0xFF0D0D0F), Color(0xFF1F1612)),
-                    center = c,
-                    radius = CERAMIC_POCKET_RADIUS * s
+                    listOf(Color(0xFF000000), Color(0xFF070709), Color(0xFF1D1511)),
+                    center = Offset(c.x - pr * 0.1f, c.y - pr * 0.1f),
+                    radius = pr * 1.1f
                 ),
-                radius = CERAMIC_POCKET_RADIUS * s,
+                radius = pr,
                 center = c
             )
         }
 
-        // 6. Silky boric powder motion trail behind fast giant hollow ring
+        // 6. Silky boric powder ring trail behind moving giant striker
         trailPoints.forEachIndexed { idx, pt ->
-            val frac = (idx + 1f) / trailPoints.size
+            val frac = (idx + 1f) / trailPoints.size.coerceAtLeast(1)
             drawCircle(
-                color = theme.ringHighlight.copy(alpha = frac * 0.24f),
-                radius = (18f + frac * 18f) * s,
+                color = theme.ringHighlight.copy(alpha = frac * 0.25f),
+                radius = (22f + frac * 22f) * s,
                 center = Offset(tx(pt.x), ty(pt.y)),
-                style = Stroke(width = (3f + frac * 4f) * s)
+                style = Stroke(width = (3f + frac * 4.5f) * s)
             )
         }
 
@@ -268,54 +430,53 @@ fun CeramicBoardCanvas(
                 val pred = CeramicCarromEngine.predictAim(state, aimAngle)
                 val dash = PathEffect.dashPathEffect(floatArrayOf(14f * s, 10f * s), 0f)
                 drawLine(
-                    color = Color.White.copy(alpha = 0.92f),
+                    color = Color.White.copy(alpha = 0.94f),
                     start = Offset(tx(striker.x), ty(striker.y)),
                     end = Offset(tx(pred.endX), ty(pred.endY)),
-                    strokeWidth = 3.2f * s,
+                    strokeWidth = 3.8f * s,
                     pathEffect = dash,
                     cap = StrokeCap.Round
                 )
-                // Hollow ghost giant ring at collision point
                 drawCircle(
-                    color = theme.ringHighlight.copy(alpha = 0.78f),
+                    color = theme.ringHighlight.copy(alpha = 0.82f),
                     radius = CERAMIC_STRIKER_RADIUS * s,
                     center = Offset(tx(pred.endX), ty(pred.endY)),
-                    style = Stroke(width = 3.2f * s, pathEffect = dash)
+                    style = Stroke(width = 3.5f * s, pathEffect = dash)
                 )
                 drawCircle(
-                    color = Color.White.copy(alpha = 0.48f),
+                    color = Color.White.copy(alpha = 0.50f),
                     radius = CERAMIC_STRIKER_RADIUS * 0.62f * s,
                     center = Offset(tx(pred.endX), ty(pred.endY)),
-                    style = Stroke(width = 1.6f * s)
+                    style = Stroke(width = 1.8f * s)
                 )
                 if (pred.targetDiscId != null) {
-                    val arrowLen = 130f
+                    val arrowLen = 140f
                     drawLine(
                         color = Color(0xFFFFE082),
                         start = Offset(tx(pred.endX), ty(pred.endY)),
                         end = Offset(tx(pred.endX + pred.targetDirX * arrowLen), ty(pred.endY + pred.targetDirY * arrowLen)),
-                        strokeWidth = 3.8f * s,
+                        strokeWidth = 4.2f * s,
                         cap = StrokeCap.Round
                     )
                 }
-                // Expanding power aura around the giant ring
                 drawCircle(
-                    color = theme.ringHighlight.copy(alpha = 0.45f + aimPower * 0.35f),
-                    radius = (CERAMIC_STRIKER_RADIUS + 10f + aimPower * 42f) * s,
+                    color = theme.ringHighlight.copy(alpha = 0.48f + aimPower * 0.35f),
+                    radius = (CERAMIC_STRIKER_RADIUS + 10f + aimPower * 40f) * s,
                     center = Offset(tx(striker.x), ty(striker.y)),
-                    style = Stroke(width = 3.0f * s)
+                    style = Stroke(width = 3.4f * s)
                 )
             }
         }
 
-        // 8. Draw coins first, then the Giant Hollow Ring Striker cleanly on top
+        // 8. Draw hyper-realistic 3D lathe-turned Carrom coins
         state.discs.forEach { d ->
             if (d.pocketed || d.type == CeramicDiscType.RING_STRIKER) return@forEach
             val dx = tx(d.x)
             val dy = ty(d.y)
             val r = d.radius * s
-            // Soft cast shadow on glossy ceramic surface
-            drawCircle(Color.Black.copy(alpha = 0.38f), r * 1.04f, Offset(dx + 3f * s, dy + 5f * s))
+            // Dual-layer realistic shadow (soft ambient + tight grounded contact)
+            drawCircle(Color.Black.copy(alpha = 0.24f), r * 1.12f, Offset(dx + 5.5f * s, dy + 9.0f * s))
+            drawCircle(Color.Black.copy(alpha = 0.44f), r * 1.02f, Offset(dx + 2.5f * s, dy + 4.5f * s))
             when (d.type) {
                 CeramicDiscType.CREAM -> drawCeramicCreamDisc(dx, dy, r)
                 CeramicDiscType.DARK -> drawCeramicDarkDisc(dx, dy, r)
@@ -324,7 +485,7 @@ fun CeramicBoardCanvas(
             }
         }
 
-        // Draw signature Giant Hollow Ring Striker (transparent inner hole shows board lines!)
+        // Draw signature Giant Hollow Ring Striker cleanly on top
         state.discs.firstOrNull { it.type == CeramicDiscType.RING_STRIKER && !it.pocketed }?.let { striker ->
             drawGiantHollowRingStriker(
                 cx = tx(striker.x),
@@ -347,48 +508,99 @@ fun CeramicBoardCanvas(
 }
 
 internal fun DrawScope.drawCeramicCreamDisc(cx: Float, cy: Float, r: Float) {
+    // 3D beveled side thickness rim (gives solid wooden/ivory coin height!)
+    drawCircle(Color(0xFF8E7334), r, Offset(cx + r * 0.04f, cy + r * 0.09f))
+    // Main polished ivory-cream face
     drawCircle(
         Brush.radialGradient(
-            listOf(Color(0xFFFFFDE7), Color(0xFFFFF0A8), Color(0xFFCBB168)),
-            center = Offset(cx - r * 0.28f, cy - r * 0.28f),
-            radius = r * 1.38f
+            colors = listOf(Color(0xFFFFFFF2), Color(0xFFFFF2B8), Color(0xFFE3C87B), Color(0xFFAE8F46)),
+            center = Offset(cx - r * 0.30f, cy - r * 0.30f),
+            radius = r * 1.48f
         ),
-        radius = r,
+        radius = r * 0.99f,
         center = Offset(cx, cy)
     )
-    drawCircle(Color(0xFFAA8C42), r * 0.72f, Offset(cx, cy), style = Stroke(r * 0.09f))
-    drawCircle(Color(0xFFAA8C42), r * 0.36f, Offset(cx, cy), style = Stroke(r * 0.07f))
-    drawCircle(Color.White.copy(alpha = 0.55f), r * 0.24f, Offset(cx - r * 0.32f, cy - r * 0.32f))
+    // Outer chamfer highlight
+    drawCircle(Color(0xFFFFF8DC).copy(alpha = 0.72f), r * 0.93f, Offset(cx, cy), style = Stroke(r * 0.045f))
+    // Lathe-turned concentric double grooves (shadow + bright ridge)
+    drawCircle(Color(0xFF9C7B32).copy(alpha = 0.85f), r * 0.74f, Offset(cx, cy), style = Stroke(r * 0.09f))
+    drawCircle(Color(0xFFFFF6CF).copy(alpha = 0.65f), r * 0.68f, Offset(cx, cy), style = Stroke(r * 0.032f))
+    drawCircle(Color(0xFF9C7B32).copy(alpha = 0.78f), r * 0.42f, Offset(cx, cy), style = Stroke(r * 0.075f))
+    // Center turned dimple dot
+    drawCircle(Color(0xFFB59449), r * 0.14f, Offset(cx, cy))
+    // Glossy overhead enamel reflection arc
+    drawArc(
+        color = Color.White.copy(alpha = 0.78f),
+        startAngle = 200f,
+        sweepAngle = 72f,
+        useCenter = false,
+        topLeft = Offset(cx - r * 0.62f, cy - r * 0.62f),
+        size = Size(r * 1.24f, r * 1.24f),
+        style = Stroke(width = r * 0.10f, cap = StrokeCap.Round)
+    )
 }
 
 internal fun DrawScope.drawCeramicDarkDisc(cx: Float, cy: Float, r: Float) {
+    // 3D beveled ebony side thickness rim
+    drawCircle(Color(0xFF04070A), r, Offset(cx + r * 0.04f, cy + r * 0.09f))
+    // Main obsidian-slate polished face
     drawCircle(
         Brush.radialGradient(
-            listOf(Color(0xFF546E7A), Color(0xFF212E34), Color(0xFF0A1013)),
-            center = Offset(cx - r * 0.28f, cy - r * 0.28f),
-            radius = r * 1.38f
+            colors = listOf(Color(0xFF6A8594), Color(0xFF2C3B43), Color(0xFF141C21), Color(0xFF060A0C)),
+            center = Offset(cx - r * 0.30f, cy - r * 0.30f),
+            radius = r * 1.48f
         ),
-        radius = r,
+        radius = r * 0.99f,
         center = Offset(cx, cy)
     )
-    drawCircle(Color(0xFF90A4AE).copy(alpha = 0.65f), r * 0.72f, Offset(cx, cy), style = Stroke(r * 0.08f))
-    drawCircle(Color(0xFF90A4AE).copy(alpha = 0.48f), r * 0.36f, Offset(cx, cy), style = Stroke(r * 0.06f))
-    drawCircle(Color.White.copy(alpha = 0.26f), r * 0.22f, Offset(cx - r * 0.30f, cy - r * 0.30f))
+    // Crisp metallic chamfer rim
+    drawCircle(Color(0xFFB0BEC5).copy(alpha = 0.55f), r * 0.93f, Offset(cx, cy), style = Stroke(r * 0.045f))
+    // Concentric lathe-turned silver-gray grooves
+    drawCircle(Color(0xFF90A4AE).copy(alpha = 0.72f), r * 0.74f, Offset(cx, cy), style = Stroke(r * 0.08f))
+    drawCircle(Color(0xFF0A1014).copy(alpha = 0.85f), r * 0.67f, Offset(cx, cy), style = Stroke(r * 0.04f))
+    drawCircle(Color(0xFFB0BEC5).copy(alpha = 0.55f), r * 0.42f, Offset(cx, cy), style = Stroke(r * 0.065f))
+    drawCircle(Color(0xFF78909C), r * 0.13f, Offset(cx, cy))
+    // Specular enamel crescent
+    drawArc(
+        color = Color.White.copy(alpha = 0.45f),
+        startAngle = 200f,
+        sweepAngle = 72f,
+        useCenter = false,
+        topLeft = Offset(cx - r * 0.62f, cy - r * 0.62f),
+        size = Size(r * 1.24f, r * 1.24f),
+        style = Stroke(width = r * 0.09f, cap = StrokeCap.Round)
+    )
 }
 
 internal fun DrawScope.drawCeramicQueenDisc(cx: Float, cy: Float, r: Float) {
+    // 3D beveled deep crimson thickness rim
+    drawCircle(Color(0xFF470006), r, Offset(cx + r * 0.04f, cy + r * 0.09f))
+    // Royal ruby jewel radial body
     drawCircle(
         Brush.radialGradient(
-            listOf(Color(0xFFFF6E7E), Color(0xFFD32F2F), Color(0xFF7B0000)),
-            center = Offset(cx - r * 0.28f, cy - r * 0.28f),
-            radius = r * 1.38f
+            colors = listOf(Color(0xFFFF8095), Color(0xFFE5283B), Color(0xFFB0081B), Color(0xFF5D0009)),
+            center = Offset(cx - r * 0.30f, cy - r * 0.30f),
+            radius = r * 1.48f
         ),
-        radius = r,
+        radius = r * 0.99f,
         center = Offset(cx, cy)
     )
-    drawCircle(Color(0xFFFFD54F), r * 0.70f, Offset(cx, cy), style = Stroke(r * 0.10f))
-    drawCircle(Color(0xFFFFD54F), r * 0.26f, Offset(cx, cy))
-    drawCircle(Color.White.copy(alpha = 0.45f), r * 0.22f, Offset(cx - r * 0.30f, cy - r * 0.30f))
+    // Raised gold filigree rings + crown star emblem
+    drawCircle(Color(0xFFFFE082), r * 0.92f, Offset(cx, cy), style = Stroke(r * 0.055f))
+    drawCircle(Color(0xFFFFD54F), r * 0.72f, Offset(cx, cy), style = Stroke(r * 0.095f))
+    drawCircle(Color(0xFF7A000A).copy(alpha = 0.65f), r * 0.64f, Offset(cx, cy), style = Stroke(r * 0.03f))
+    drawCircle(Color(0xFFFFE082), r * 0.30f, Offset(cx, cy))
+    drawCircle(Color(0xFF8E0010), r * 0.14f, Offset(cx, cy))
+    // Brilliant glass reflection glint
+    drawArc(
+        color = Color.White.copy(alpha = 0.72f),
+        startAngle = 200f,
+        sweepAngle = 72f,
+        useCenter = false,
+        topLeft = Offset(cx - r * 0.62f, cy - r * 0.62f),
+        size = Size(r * 1.24f, r * 1.24f),
+        style = Stroke(width = r * 0.10f, cap = StrokeCap.Round)
+    )
 }
 
 /**
@@ -405,58 +617,69 @@ internal fun DrawScope.drawGiantHollowRingStriker(
 ) {
     val innerR = outerR * 0.62f
 
-    // Cast shadow ring on the ceramic surface (offset to feel lifted & thick!)
+    // Soft elevated ambient shadow ring + crisp bottom-right 3D edge thickness
     val shadowPath = Path().apply {
         fillType = PathFillType.EvenOdd
         val sx = cx + outerR * 0.08f
-        val sy = cy + outerR * 0.13f
-        addOval(Rect(sx - outerR * 1.02f, sy - outerR * 1.02f, sx + outerR * 1.02f, sy + outerR * 1.02f))
-        addOval(Rect(sx - innerR * 0.98f, sy - innerR * 0.98f, sx + innerR * 0.98f, sy + innerR * 0.98f))
+        val sy = cy + outerR * 0.14f
+        addOval(Rect(sx - outerR * 1.03f, sy - outerR * 1.03f, sx + outerR * 1.03f, sy + outerR * 1.03f))
+        addOval(Rect(sx - innerR * 0.97f, sy - innerR * 0.97f, sx + innerR * 0.97f, sy + innerR * 0.97f))
     }
-    drawPath(shadowPath, Color.Black.copy(alpha = 0.42f))
-
-    // Main hollow acrylic/ceramic ring body (EvenOdd keeps hole completely open!)
-    val ringPath = Path().apply {
-        fillType = PathFillType.EvenOdd
-        addOval(Rect(cx - outerR, cy - outerR, cx + outerR, cy + outerR))
-        addOval(Rect(cx - innerR, cy - innerR, cx + innerR, cy + innerR))
-    }
+    drawPath(shadowPath, Color.Black.copy(alpha = 0.44f))
 
     val hi = if (invalid) Color(0xFFFF8A80) else theme.ringHighlight
     val mid = if (invalid) Color(0xFFD32F2F) else theme.ringBody
     val lo = if (invalid) Color(0xFF7B0000) else theme.ringShadow
 
+    // 3D beveled lower wall showing real acrylic ring height
+    val rimWallPath = Path().apply {
+        fillType = PathFillType.EvenOdd
+        val wy = cy + outerR * 0.06f
+        addOval(Rect(cx - outerR, wy - outerR, cx + outerR, wy + outerR))
+        addOval(Rect(cx - innerR, wy - innerR, cx + innerR, wy + innerR))
+    }
+    drawPath(rimWallPath, lo)
+
+    // Main glossy hollow acrylic/ceramic ring face (EvenOdd keeps hole completely open!)
+    val ringPath = Path().apply {
+        fillType = PathFillType.EvenOdd
+        addOval(Rect(cx - outerR, cy - outerR, cx + outerR, cy + outerR))
+        addOval(Rect(cx - innerR, cy - innerR, cx + innerR, cy + innerR))
+    }
     drawPath(
         path = ringPath,
         brush = Brush.linearGradient(
-            colors = listOf(hi, mid, lo),
+            colors = listOf(hi, mid, lo, mid),
             start = Offset(cx - outerR, cy - outerR),
             end = Offset(cx + outerR, cy + outerR)
         )
     )
 
-    // Crisp outer beveled edge & inner hollow wall highlight
-    drawCircle(hi.copy(alpha = 0.95f), outerR, Offset(cx, cy), style = Stroke(width = outerR * 0.055f))
-    drawCircle(lo.copy(alpha = 0.92f), innerR, Offset(cx, cy), style = Stroke(width = outerR * 0.06f))
-
-    // Glossy acrylic reflection arcs along top-left & bottom-right of the thick ring
+    // Machined outer & inner chamfered bevel rims + decorative center grip groove
     val midR = (outerR + innerR) * 0.5f
+    drawCircle(hi.copy(alpha = 0.96f), outerR, Offset(cx, cy), style = Stroke(width = outerR * 0.055f))
+    drawCircle(Color.Black.copy(alpha = 0.30f), midR, Offset(cx, cy), style = Stroke(width = outerR * 0.032f))
+    drawCircle(Color.White.copy(alpha = 0.32f), midR + outerR * 0.025f, Offset(cx, cy), style = Stroke(width = outerR * 0.018f))
+    drawCircle(lo.copy(alpha = 0.95f), innerR, Offset(cx, cy), style = Stroke(width = outerR * 0.062f))
+    drawCircle(hi.copy(alpha = 0.45f), innerR + outerR * 0.028f, Offset(cx, cy), style = Stroke(width = outerR * 0.02f))
+
+    // Twin studio specular acrylic reflection arcs
     drawArc(
-        color = Color.White.copy(alpha = 0.62f),
-        startAngle = 195f,
-        sweepAngle = 82f,
+        color = Color.White.copy(alpha = 0.72f),
+        startAngle = 192f,
+        sweepAngle = 86f,
         useCenter = false,
         topLeft = Offset(cx - midR, cy - midR),
         size = Size(midR * 2f, midR * 2f),
-        style = Stroke(width = outerR * 0.09f, cap = StrokeCap.Round)
+        style = Stroke(width = outerR * 0.095f, cap = StrokeCap.Round)
     )
     drawArc(
-        color = Color.White.copy(alpha = 0.25f),
-        startAngle = 25f,
-        sweepAngle = 55f,
+        color = Color.White.copy(alpha = 0.30f),
+        startAngle = 22f,
+        sweepAngle = 60f,
         useCenter = false,
         topLeft = Offset(cx - midR, cy - midR),
         size = Size(midR * 2f, midR * 2f),
-        style = Stroke(width = outerR * 0.06f, cap = StrokeCap.Round)
+        style = Stroke(width = outerR * 0.065f, cap = StrokeCap.Round)
     )
 }

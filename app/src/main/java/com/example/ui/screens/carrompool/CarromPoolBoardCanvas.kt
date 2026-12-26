@@ -574,48 +574,84 @@ private fun DrawScope.drawCenterOrnament(cx: Float, cy: Float, s: Float, theme: 
 }
 
 fun DrawScope.drawWhiteDisc(cx: Float, cy: Float, r: Float) {
+    drawCircle(Color(0xFF8C724D), r, Offset(cx + r * 0.04f, cy + r * 0.085f))
     drawCircle(
         brush = Brush.radialGradient(
-            listOf(Color(0xFFFFFEFA), Color(0xFFF0E1C6), Color(0xFFCBB18B)),
-            center = Offset(cx - r * 0.26f, cy - r * 0.28f),
-            radius = r * 1.45f
+            listOf(Color(0xFFFFFFF8), Color(0xFFF3E4C8), Color(0xFFD6B98E), Color(0xFFA7865B)),
+            center = Offset(cx - r * 0.28f, cy - r * 0.30f),
+            radius = r * 1.48f
         ),
-        radius = r,
+        radius = r * 0.99f,
         center = Offset(cx, cy)
     )
-    drawCircle(Color(0xFFB39873), r * 0.86f, Offset(cx, cy), style = Stroke(width = r * 0.08f))
-    drawCircle(Color(0xFFD5BE9E), r * 0.66f, Offset(cx, cy), style = Stroke(width = r * 0.06f))
-    drawCircle(Color.White.copy(alpha = 0.55f), r * 0.26f, Offset(cx - r * 0.26f, cy - r * 0.28f))
+    drawCircle(Color(0xFFFFF8E8).copy(alpha = 0.7f), r * 0.92f, Offset(cx, cy), style = Stroke(width = r * 0.045f))
+    drawCircle(Color(0xFF9F825C).copy(alpha = 0.85f), r * 0.76f, Offset(cx, cy), style = Stroke(width = r * 0.085f))
+    drawCircle(Color(0xFFFFF4DC).copy(alpha = 0.6f), r * 0.69f, Offset(cx, cy), style = Stroke(width = r * 0.03f))
+    drawCircle(Color(0xFFB3956C), r * 0.44f, Offset(cx, cy), style = Stroke(width = r * 0.07f))
+    drawCircle(Color(0xFFB8996F), r * 0.13f, Offset(cx, cy))
+    drawArc(
+        color = Color.White.copy(alpha = 0.74f),
+        startAngle = 200f,
+        sweepAngle = 70f,
+        useCenter = false,
+        topLeft = Offset(cx - r * 0.62f, cy - r * 0.62f),
+        size = Size(r * 1.24f, r * 1.24f),
+        style = Stroke(width = r * 0.095f, cap = StrokeCap.Round)
+    )
 }
 
 fun DrawScope.drawBlackDisc(cx: Float, cy: Float, r: Float) {
+    drawCircle(Color(0xFF050608), r, Offset(cx + r * 0.04f, cy + r * 0.085f))
     drawCircle(
         brush = Brush.radialGradient(
-            listOf(Color(0xFF5D626E), Color(0xFF22252D), Color(0xFF090A0D)),
-            center = Offset(cx - r * 0.26f, cy - r * 0.28f),
-            radius = r * 1.45f
+            listOf(Color(0xFF6B7384), Color(0xFF282D38), Color(0xFF13161C), Color(0xFF050608)),
+            center = Offset(cx - r * 0.28f, cy - r * 0.30f),
+            radius = r * 1.48f
         ),
-        radius = r,
+        radius = r * 0.99f,
         center = Offset(cx, cy)
     )
-    drawCircle(Color(0xFF454954), r * 0.84f, Offset(cx, cy), style = Stroke(width = r * 0.08f))
-    drawCircle(Color(0xFF696F80), r * 0.62f, Offset(cx, cy), style = Stroke(width = r * 0.06f))
-    drawCircle(Color.White.copy(alpha = 0.28f), r * 0.24f, Offset(cx - r * 0.26f, cy - r * 0.28f))
+    drawCircle(Color(0xFF9EA7B8).copy(alpha = 0.52f), r * 0.92f, Offset(cx, cy), style = Stroke(width = r * 0.045f))
+    drawCircle(Color(0xFF7B8394).copy(alpha = 0.72f), r * 0.76f, Offset(cx, cy), style = Stroke(width = r * 0.08f))
+    drawCircle(Color(0xFF0B0D12).copy(alpha = 0.85f), r * 0.68f, Offset(cx, cy), style = Stroke(width = r * 0.035f))
+    drawCircle(Color(0xFF929BAE).copy(alpha = 0.55f), r * 0.44f, Offset(cx, cy), style = Stroke(width = r * 0.06f))
+    drawCircle(Color(0xFF6F7788), r * 0.13f, Offset(cx, cy))
+    drawArc(
+        color = Color.White.copy(alpha = 0.42f),
+        startAngle = 200f,
+        sweepAngle = 70f,
+        useCenter = false,
+        topLeft = Offset(cx - r * 0.62f, cy - r * 0.62f),
+        size = Size(r * 1.24f, r * 1.24f),
+        style = Stroke(width = r * 0.085f, cap = StrokeCap.Round)
+    )
 }
 
 fun DrawScope.drawQueenDisc(cx: Float, cy: Float, r: Float) {
+    drawCircle(Color(0xFF470007), r, Offset(cx + r * 0.04f, cy + r * 0.085f))
     drawCircle(
         brush = Brush.radialGradient(
-            listOf(Color(0xFFFF4D5A), Color(0xFFC60F1E), Color(0xFF6A0208)),
-            center = Offset(cx - r * 0.25f, cy - r * 0.28f),
-            radius = r * 1.42f
+            listOf(Color(0xFFFF7A8F), Color(0xFFE01F32), Color(0xFFAD0616), Color(0xFF5D0008)),
+            center = Offset(cx - r * 0.28f, cy - r * 0.30f),
+            radius = r * 1.48f
         ),
-        radius = r,
+        radius = r * 0.99f,
         center = Offset(cx, cy)
     )
-    drawCircle(Color(0xFFE0525E), r * 0.84f, Offset(cx, cy), style = Stroke(width = r * 0.08f))
-    drawCircle(Color(0xFFFFC1C7).copy(alpha = 0.7f), r * 0.60f, Offset(cx, cy), style = Stroke(width = r * 0.055f))
-    drawCircle(Color.White.copy(alpha = 0.42f), r * 0.25f, Offset(cx - r * 0.24f, cy - r * 0.26f))
+    drawCircle(Color(0xFFFFE082), r * 0.92f, Offset(cx, cy), style = Stroke(width = r * 0.05f))
+    drawCircle(Color(0xFFFFD54F), r * 0.72f, Offset(cx, cy), style = Stroke(width = r * 0.09f))
+    drawCircle(Color(0xFF70000A).copy(alpha = 0.6f), r * 0.64f, Offset(cx, cy), style = Stroke(width = r * 0.03f))
+    drawCircle(Color(0xFFFFE082), r * 0.28f, Offset(cx, cy))
+    drawCircle(Color(0xFF8A000E), r * 0.13f, Offset(cx, cy))
+    drawArc(
+        color = Color.White.copy(alpha = 0.68f),
+        startAngle = 200f,
+        sweepAngle = 70f,
+        useCenter = false,
+        topLeft = Offset(cx - r * 0.62f, cy - r * 0.62f),
+        size = Size(r * 1.24f, r * 1.24f),
+        style = Stroke(width = r * 0.095f, cap = StrokeCap.Round)
+    )
 }
 
 fun DrawScope.drawStrikerGraphic(

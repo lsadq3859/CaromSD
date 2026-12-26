@@ -485,6 +485,14 @@ fun SettingsScreen(
                             fontFamily = CairoFont,
                             fontSize = 11.sp
                         )
+                        Text(
+                            text = "إعداد وتطوير صادق الظاهري",
+                            color = GoldBright,
+                            fontFamily = CairoFont,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            modifier = Modifier.testTag("developer_credit_settings")
+                        )
                     }
                 }
                 Spacer(Modifier.height(12.dp))

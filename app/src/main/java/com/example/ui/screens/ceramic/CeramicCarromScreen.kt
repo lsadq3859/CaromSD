@@ -301,9 +301,10 @@ fun CeramicCarromScreen(
                         fontSize = 18.sp
                     )
                     Text(
-                        text = if (strings.isRtl) "محلي • مستقل" else "Local Sandbox",
-                        color = IvoryText.copy(alpha = 0.68f),
+                        text = "إعداد وتطوير صادق الظاهري",
+                        color = GoldBright.copy(alpha = 0.85f),
                         fontFamily = CairoFont,
+                        fontWeight = FontWeight.Bold,
                         fontSize = 10.sp
                     )
                 }

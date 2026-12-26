@@ -69,12 +69,12 @@ object CarromPoolEngine {
         }
 
         // Outer hexagonal ring (12 discs forming the exact 6-sided silhouette in reference screenshots)
-        val ring2R = CP_DISC_RADIUS * 4.02f
+        val ring2R = CP_DISC_RADIUS * 4.12f
         for (i in 0 until 12) {
             val angle = -PI / 2.0 + i * (PI / 6.0)
             val isCorner = i % 2 == 0
             // Slight radial tuck on mid-edge discs for tight hex packing like real Carrom boards
-            val r = if (isCorner) ring2R else CP_DISC_RADIUS * 3.52f
+            val r = if (isCorner) ring2R else CP_DISC_RADIUS * 3.58f
             val type = if (isCorner) CpDiscType.WHITE else CpDiscType.BLACK
             discs.add(
                 CpDisc(

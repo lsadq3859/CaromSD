@@ -14,6 +14,14 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isSuperAdmin() {
+      return isSignedIn() &&
+        'email' in request.auth.token &&
+        'email_verified' in request.auth.token &&
+        request.auth.token.email == 'alzwahrysadq@gmail.com' &&
+        request.auth.token.email_verified == true;
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -161,10 +169,33 @@ service cloud.firestore {
         isValidTimestamp(data.createdAt);
     }
 
-    // 1. Private player profiles (owner only)
+    function isValidGiftDoc(data) {
+      return data.titleAr is string && data.titleAr.size() >= 1 && data.titleAr.size() <= 80 &&
+        data.titleEn is string && data.titleEn.size() >= 1 && data.titleEn.size() <= 80 &&
+        data.rewardCoins is int && data.rewardCoins >= 0 && data.rewardCoins <= 1000000 &&
+        data.rewardGems is int && data.rewardGems >= 0 && data.rewardGems <= 50000 &&
+        (data.rewardCoins > 0 || data.rewardGems > 0) &&
+        data.claimed is bool &&
+        isValidTimestamp(data.createdAt) &&
+        data.issuedBy is string && data.issuedBy == request.auth.uid &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 200));
+    }
+
+    function isValidAdminAuditLog(data) {
+      return data.adminUid is string && data.adminUid == request.auth.uid &&
+        data.action in ['SEND_GIFT', 'CANCEL_GIFT'] &&
+        data.targetUid is string && data.targetUid.size() >= 1 && data.targetUid.size() <= 128 &&
+        data.coins is int && data.coins >= 0 && data.coins <= 1000000 &&
+        data.gems is int && data.gems >= 0 && data.gems <= 50000 &&
+        isValidTimestamp(data.createdAt) &&
+        (!('targetName' in data) || (data.targetName is string && data.targetName.size() <= 40)) &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 200));
+    }
+
+    // 1. Private player profiles (owner write; Super Admin read-only lookup to send gifts)
     match /users/{userId} {
-      allow get: if isValidId(userId) && isOwner(userId);
-      allow list: if isOwner(userId);
+      allow get: if isValidId(userId) && (isOwner(userId) || isSuperAdmin());
+      allow list: if isOwner(userId) || isSuperAdmin();
       allow create: if isValidId(userId) && isOwner(userId) &&
         incoming().userId == request.auth.uid &&
         incoming().keys().hasAll(['userId', 'username', 'level', 'xp', 'coins', 'gems', 'wins', 'losses', 'rankTier', 'createdAt', 'updatedAt']) &&
@@ -224,11 +255,17 @@ service cloud.firestore {
         allow delete: if isValidId(userId) && isValidId(matchId) && isOwner(userId);
       }
 
-      // Server-issued Gift Inbox (only Admin backend can create/delete; owner reads & marks claimed once)
+      // Server/Super-Admin-issued Gift Inbox (verified owner can issue/cancel unclaimed; player reads & claims once)
       match /gifts/{giftId} {
-        allow get: if isValidId(userId) && isValidId(giftId) && isOwner(userId);
-        allow list: if isOwner(userId);
-        allow create, delete: if false;
+        allow get: if isValidId(userId) && isValidId(giftId) && (isOwner(userId) || isSuperAdmin());
+        allow list: if isOwner(userId) || isSuperAdmin();
+        allow create: if isValidId(userId) && isValidId(giftId) && isSuperAdmin() &&
+          incoming().claimed == false &&
+          incoming().keys().hasAll(['titleAr', 'titleEn', 'rewardCoins', 'rewardGems', 'claimed', 'issuedBy', 'createdAt']) &&
+          incoming().keys().hasOnly(['titleAr', 'titleEn', 'rewardCoins', 'rewardGems', 'claimed', 'issuedBy', 'note', 'createdAt']) &&
+          isValidGiftDoc(incoming());
+        allow delete: if isValidId(userId) && isValidId(giftId) && isSuperAdmin() &&
+          existing().claimed == false;
         allow update: if isValidId(userId) && isValidId(giftId) && isOwner(userId) &&
           existing().claimed == false &&
           incoming().claimed == true &&
@@ -375,9 +412,15 @@ service cloud.firestore {
         isValidSafetyReport(incoming());
     }
 
-    // 7. Server-only Immutable Admin Audit Logs (external Super Admin Web Console / Cloud Functions only)
+    // 7. Immutable Admin Audit Logs (verified Super Admin append & read; never editable or deletable)
     match /adminAuditLogs/{logId} {
-      allow read, write: if false;
+      allow get: if isValidId(logId) && isSuperAdmin();
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(logId) && isSuperAdmin() &&
+        incoming().keys().hasAll(['adminUid', 'action', 'targetUid', 'coins', 'gems', 'createdAt']) &&
+        incoming().keys().hasOnly(['adminUid', 'action', 'targetUid', 'targetName', 'coins', 'gems', 'note', 'createdAt']) &&
+        isValidAdminAuditLog(incoming());
+      allow update, delete: if false;
     }
   }
 }

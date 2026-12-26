@@ -141,9 +141,9 @@ data class CpVisualParticle(
 
 const val CP_BOARD_SIZE = 1000f
 const val CP_INNER_MARGIN = 62f
-const val CP_DISC_RADIUS = 24f
-const val CP_STRIKER_RADIUS = 30.5f
-const val CP_POCKET_RADIUS = 46f
+const val CP_DISC_RADIUS = 26f
+const val CP_STRIKER_RADIUS = 33f
+const val CP_POCKET_RADIUS = 49f
 const val CP_BASELINE_MIN = 232f
 const val CP_BASELINE_MAX = 768f
 const val CP_PLAYER_BASELINE_Y = 834f

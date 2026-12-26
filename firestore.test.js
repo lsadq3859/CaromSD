@@ -504,3 +504,162 @@ test("Security: Server-issued Gift Inbox and locked adminAuditLogs", async () =>
   await assertFails(aliceDb.collection("adminAuditLogs").doc("log1").get());
   await assertFails(aliceDb.collection("adminAuditLogs").doc("log1").set({ action: "spoof" }));
 });
+
+test("Super Admin: verified owner can inspect players, grant/cancel unclaimed gifts, and append immutable audit logs", async () => {
+  const OWNER_UID = "owner_super_admin";
+  const OWNER_EMAIL = "alzwahrysadq@gmail.com";
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID, {
+    email: OWNER_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const spoofedUnverifiedDb = testEnv.authenticatedContext("spoof_uid", {
+    email: OWNER_EMAIL,
+    email_verified: false,
+  }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice@example.com",
+    email_verified: true,
+  }).firestore();
+  const now = new Date(Date.now() - 1000);
+
+  // Seed Alice profile
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      username: "Alice",
+      playerCode: "CB-1001",
+      level: 1,
+      xp: 0,
+      coins: 0,
+      gems: 0,
+      wins: 0,
+      losses: 0,
+      rankTier: "BRONZE",
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  // Unverified email spoofing owner email MUST BE DENIED
+  await assertFails(spoofedUnverifiedDb.collection("users").get());
+  await assertFails(
+    spoofedUnverifiedDb.collection("users").doc(ALICE_UID).collection("gifts").doc("g_bad").set({
+      titleAr: "مزيفة",
+      titleEn: "Bad",
+      rewardCoins: 100,
+      rewardGems: 0,
+      claimed: false,
+      issuedBy: "spoof_uid",
+      createdAt: now,
+    })
+  );
+
+  // Regular player cannot list users or send gifts
+  await assertFails(aliceDb.collection("users").get());
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("gifts").doc("g_self").set({
+      titleAr: "ذاتية",
+      titleEn: "Self",
+      rewardCoins: 500,
+      rewardGems: 0,
+      claimed: false,
+      issuedBy: ALICE_UID,
+      createdAt: now,
+    })
+  );
+
+  // Verified owner can read/list players
+  await assertSucceeds(ownerDb.collection("users").get());
+  await assertSucceeds(ownerDb.collection("users").doc(ALICE_UID).get());
+
+  // Verified owner cannot directly overwrite player coins on users/{uid}
+  await assertFails(
+    ownerDb.collection("users").doc(ALICE_UID).update({
+      coins: 99999,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Verified owner cannot send out-of-bounds gift or pre-claimed gift
+  await assertFails(
+    ownerDb.collection("users").doc(ALICE_UID).collection("gifts").doc("g_huge").set({
+      titleAr: "ضخمة",
+      titleEn: "Huge",
+      rewardCoins: 5000000,
+      rewardGems: 0,
+      claimed: false,
+      issuedBy: OWNER_UID,
+      createdAt: now,
+    })
+  );
+  await assertFails(
+    ownerDb.collection("users").doc(ALICE_UID).collection("gifts").doc("g_preclaimed").set({
+      titleAr: "مستلمة",
+      titleEn: "Preclaimed",
+      rewardCoins: 100,
+      rewardGems: 0,
+      claimed: true,
+      issuedBy: OWNER_UID,
+      createdAt: now,
+    })
+  );
+
+  // Valid gift grant by verified owner succeeds
+  await assertSucceeds(
+    ownerDb.collection("users").doc(ALICE_UID).collection("gifts").doc("g_owner_1").set({
+      titleAr: "هدية المالك",
+      titleEn: "Owner Gift",
+      rewardCoins: 5000,
+      rewardGems: 50,
+      claimed: false,
+      issuedBy: OWNER_UID,
+      note: "فوز بالمسابقة",
+      createdAt: now,
+    })
+  );
+
+  // Valid immutable audit log append succeeds; update/delete denied even for owner
+  await assertSucceeds(
+    ownerDb.collection("adminAuditLogs").doc("log_owner_1").set({
+      adminUid: OWNER_UID,
+      action: "SEND_GIFT",
+      targetUid: ALICE_UID,
+      targetName: "Alice",
+      coins: 5000,
+      gems: 50,
+      note: "فوز بالمسابقة",
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(ownerDb.collection("adminAuditLogs").doc("log_owner_1").get());
+  await assertFails(ownerDb.collection("adminAuditLogs").doc("log_owner_1").update({ coins: 0 }));
+  await assertFails(ownerDb.collection("adminAuditLogs").doc("log_owner_1").delete());
+
+  // Owner can cancel unclaimed gift
+  await assertSucceeds(
+    ownerDb.collection("users").doc(ALICE_UID).collection("gifts").doc("g_owner_1").delete()
+  );
+
+  // Owner cannot delete an already-claimed gift
+  await assertSucceeds(
+    ownerDb.collection("users").doc(ALICE_UID).collection("gifts").doc("g_owner_2").set({
+      titleAr: "هدية ثانية",
+      titleEn: "Second Gift",
+      rewardCoins: 1000,
+      rewardGems: 10,
+      claimed: false,
+      issuedBy: OWNER_UID,
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("gifts").doc("g_owner_2").update({
+      claimed: true,
+      claimedAt: new Date(Date.now() - 400),
+    })
+  );
+  await assertFails(
+    ownerDb.collection("users").doc(ALICE_UID).collection("gifts").doc("g_owner_2").delete()
+  );
+});
+

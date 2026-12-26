@@ -6,9 +6,9 @@ import com.example.data.model.AiDifficulty
 // Dedicated standalone dimensions for Pakistani/Indian Ceramic Carrom (Giant Hollow Ring Striker)
 const val CERAMIC_BOARD_SIZE = 1000f
 const val CERAMIC_FRAME_MARGIN = 66f
-const val CERAMIC_POCKET_RADIUS = 56f
-const val CERAMIC_COIN_RADIUS = 21.5f
-const val CERAMIC_STRIKER_RADIUS = 46f // Giant hollow ring striker (~2.14x coin radius, matches video!)
+const val CERAMIC_POCKET_RADIUS = 62f
+const val CERAMIC_COIN_RADIUS = 26f // Larger, clearer, realistic lathe-turned coins
+const val CERAMIC_STRIKER_RADIUS = 53f // Giant hollow ring striker (~2.04x coin radius, matches video!)
 const val CERAMIC_BASELINE_Y = 812f
 const val CERAMIC_OPPONENT_BASELINE_Y = 188f
 const val CERAMIC_BASELINE_MIN_X = 215f
