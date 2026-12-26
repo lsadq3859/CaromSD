@@ -447,7 +447,7 @@ fun CarromGameScreen(
                                                 val worldDx = pull.x * cos(rad) - pull.y * sin(rad)
                                                 val worldDy = pull.x * sin(rad) + pull.y * cos(rad)
                                                 aimAngle = atan2(worldDy, worldDx)
-                                                aimPower = (len / (size.width * 0.34f)).coerceIn(0.08f, 1f)
+                                                aimPower = (len / (size.width * 0.25f)).coerceIn(0.08f, 1f)
                                             }
                                         }
                                     }

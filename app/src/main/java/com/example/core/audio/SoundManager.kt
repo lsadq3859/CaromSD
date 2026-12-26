@@ -46,7 +46,7 @@ class SoundManager(private val context: Context) {
     @Volatile var ambientVolume: Float = 0.40f
     @Volatile var vibrationEnabled: Boolean = true
 
-    private val sampleRate = 22050
+    private val sampleRate = 44100
     private var soundPool: SoundPool? = null
     @Volatile private var poolReady: Boolean = false
 
@@ -71,10 +71,20 @@ class SoundManager(private val context: Context) {
     @Volatile private var lastClackMs = 0L
     @Volatile private var lastCushionMs = 0L
 
-    private val ballFreqProfiles = listOf(2150.0 to 3420.0, 2240.0 to 3560.0, 2060.0 to 3290.0, 2320.0 to 3680.0)
-    private val carromFreqProfiles = listOf(1120.0 to 1840.0, 1040.0 to 1710.0, 1210.0 to 1980.0, 980.0 to 1640.0)
-    private val cueBodyFreqs = listOf(260.0, 240.0, 285.0)
-    private val cushionFreqs = listOf(180.0, 165.0, 198.0)
+    private val ballFreqProfiles = listOf(
+        3180.0 to 4620.0,
+        3340.0 to 4860.0,
+        3040.0 to 4480.0,
+        3490.0 to 5020.0
+    )
+    private val carromFreqProfiles = listOf(
+        1480.0 to 2360.0,
+        1390.0 to 2210.0,
+        1580.0 to 2510.0,
+        1320.0 to 2120.0
+    )
+    private val cueBodyFreqs = listOf(520.0, 480.0, 565.0)
+    private val cushionFreqs = listOf(225.0, 205.0, 248.0)
 
     init {
         initSoundPoolAsync()
@@ -93,13 +103,15 @@ class SoundManager(private val context: Context) {
                     .build()
                 soundPool = pool
 
-                val cacheDir = File(context.cacheDir, "sfx_pool").apply { mkdirs() }
+                // Bump cache directory so devices immediately regenerate crisp v2 acoustic WAVs
+                runCatching { File(context.cacheDir, "sfx_pool").deleteRecursively() }
+                val cacheDir = File(context.cacheDir, "sfx_pool_v2").apply { mkdirs() }
 
                 clickId = loadSample(pool, File(cacheDir, "click.wav")) {
-                    synthesizeTone(660.0, 920.0, 0.045, 34.0, 0.72f)
+                    synthesizeTone(720.0, 980.0, 0.036, 54.0, 0.65f)
                 }
                 sliderTickId = loadSample(pool, File(cacheDir, "tick.wav")) {
-                    synthesizeTone(980.0, 1220.0, 0.022, 68.0, 0.42f)
+                    synthesizeWoodTap(1650.0, 0.018, 0.42f)
                 }
                 whooshId = loadSample(pool, File(cacheDir, "whoosh.wav")) {
                     synthesizeFilteredNoise(0.085, 22.0, 0.55f)
@@ -124,7 +136,7 @@ class SoundManager(private val context: Context) {
                 }
                 cushionFreqs.forEachIndexed { idx, freq ->
                     cushionIds[idx] = loadSample(pool, File(cacheDir, "cushion_$idx.wav")) {
-                        synthesizeTone(freq, freq * 0.42, 0.072, 42.0, 0.78f)
+                        synthesizeCushionThud(freq)
                     }
                 }
                 poolReady = true
@@ -357,58 +369,114 @@ class SoundManager(private val context: Context) {
     }
 
     private fun synthesizeCueHit(bodyFreq: Double): ShortArray {
-        val n = (sampleRate * 0.09).toInt()
+        val n = (sampleRate * 0.075).toInt()
         val out = ShortArray(n)
+        var lp = 0.0
         for (i in 0 until n) {
             val t = i.toDouble() / sampleRate
-            val env = exp(-t * 46.0)
-            val body = sin(2.0 * PI * (bodyFreq - 120.0 * t * 10.0) * t)
-            val snap = (Random.nextDouble() * 2.0 - 1.0) * exp(-t * 138.0) * 0.62
-            val s = ((body * 0.72 + snap) * env * 0.85).coerceIn(-1.0, 1.0)
+            // Chalked leather tip crack (ultra-fast broadband snap)
+            val raw = Random.nextDouble() * 2.0 - 1.0
+            lp = lp * 0.35 + raw * 0.65
+            val tipSnap = lp * exp(-t * 1450.0) * 0.95
+            // Hardwood shaft + ferrule dry tap
+            val shaft = sin(2.0 * PI * (bodyFreq * 1.0 - 140.0 * t * 14.0) * t) * exp(-t * 92.0) * 0.56
+            val click = sin(2.0 * PI * (bodyFreq * 3.15) * t) * exp(-t * 320.0) * 0.42
+            val s = ((tipSnap + shaft + click) * 0.88).coerceIn(-1.0, 1.0)
             out[i] = (s * Short.MAX_VALUE).toInt().toShort()
         }
         return out
     }
 
     private fun synthesizeBallCollision(f1: Double, f2: Double): ShortArray {
-        val n = (sampleRate * 0.048).toInt()
+        val n = (sampleRate * 0.044).toInt()
         val out = ShortArray(n)
+        val f3 = f2 * 1.41
         for (i in 0 until n) {
             val t = i.toDouble() / sampleRate
-            val env = exp(-t * 118.0)
-            val ping = sin(2.0 * PI * f1 * t) * 0.58 +
-                sin(2.0 * PI * f2 * t) * 0.34 +
-                (Random.nextDouble() * 2.0 - 1.0) * exp(-t * 280.0) * 0.25
-            val s = (ping * env * 0.82).coerceIn(-1.0, 1.0)
+            // Razor-sharp phenolic resin impact crack (Aramith-like glass-bright click)
+            val crack = (Random.nextDouble() * 2.0 - 1.0) * exp(-t * 2850.0) * 0.92
+            val ring1 = sin(2.0 * PI * f1 * t) * exp(-t * 215.0) * 0.52
+            val ring2 = sin(2.0 * PI * f2 * t) * exp(-t * 295.0) * 0.36
+            val ring3 = sin(2.0 * PI * f3 * t) * exp(-t * 420.0) * 0.24
+            // Micro rebound tick (1.6ms) adds real sphere elasticity feel
+            val echo = if (t > 0.0016) {
+                val te = t - 0.0016
+                sin(2.0 * PI * (f1 * 1.08) * te) * exp(-te * 520.0) * 0.16
+            } else 0.0
+            val s = ((crack + ring1 + ring2 + ring3 + echo) * 0.88).coerceIn(-1.0, 1.0)
             out[i] = (s * Short.MAX_VALUE).toInt().toShort()
         }
         return out
     }
 
     private fun synthesizeCarromClack(f1: Double, f2: Double): ShortArray {
-        val n = (sampleRate * 0.06).toInt()
+        val n = (sampleRate * 0.068).toInt()
+        val out = ShortArray(n)
+        var bp = 0.0
+        for (i in 0 until n) {
+            val t = i.toDouble() / sampleRate
+            // Crisp acrylic-striker-on-hardwood snap transient
+            val noise = Random.nextDouble() * 2.0 - 1.0
+            bp = bp * 0.28 + noise * 0.72
+            val snap = bp * exp(-t * 1650.0) * 0.96
+            // Dense rosewood/sheesham coin modal clack
+            val mode1 = sin(2.0 * PI * f1 * t) * exp(-t * 142.0) * 0.58
+            val mode2 = sin(2.0 * PI * f2 * t) * exp(-t * 218.0) * 0.38
+            val mode3 = sin(2.0 * PI * (f2 * 1.54) * t) * exp(-t * 365.0) * 0.22
+            // Subtle hollow birch-plywood carrom board cavity knock
+            val boardKnock = sin(2.0 * PI * (275.0 - 95.0 * t * 18.0) * t) * exp(-t * 68.0) * 0.34
+            val s = ((snap + mode1 + mode2 + mode3 + boardKnock) * 0.86).coerceIn(-1.0, 1.0)
+            out[i] = (s * Short.MAX_VALUE).toInt().toShort()
+        }
+        return out
+    }
+
+    private fun synthesizeCushionThud(baseFreq: Double): ShortArray {
+        val n = (sampleRate * 0.075).toInt()
+        val out = ShortArray(n)
+        var lp = 0.0
+        for (i in 0 until n) {
+            val t = i.toDouble() / sampleRate
+            val noise = Random.nextDouble() * 2.0 - 1.0
+            lp = lp * 0.62 + noise * 0.38
+            val thump = sin(2.0 * PI * (baseFreq - baseFreq * 0.45 * (t / 0.075)) * t) * exp(-t * 58.0) * 0.68
+            val woodEdge = sin(2.0 * PI * (baseFreq * 2.9) * t) * exp(-t * 185.0) * 0.32
+            val contact = lp * exp(-t * 680.0) * 0.48
+            val s = ((thump + woodEdge + contact) * 0.88).coerceIn(-1.0, 1.0)
+            out[i] = (s * Short.MAX_VALUE).toInt().toShort()
+        }
+        return out
+    }
+
+    private fun synthesizeWoodTap(freq: Double, duration: Double, volume: Float): ShortArray {
+        val n = (sampleRate * duration).toInt().coerceAtLeast(1)
         val out = ShortArray(n)
         for (i in 0 until n) {
             val t = i.toDouble() / sampleRate
-            val env = exp(-t * 88.0)
-            val wood = sin(2.0 * PI * f1 * t) * 0.62 +
-                sin(2.0 * PI * f2 * t) * 0.28 +
-                (Random.nextDouble() * 2.0 - 1.0) * exp(-t * 210.0) * 0.22
-            val s = (wood * env * 0.84).coerceIn(-1.0, 1.0)
+            val snap = (Random.nextDouble() * 2.0 - 1.0) * exp(-t * 1900.0) * 0.5
+            val body = sin(2.0 * PI * freq * t) * exp(-t * 240.0) * 0.6
+            val s = ((snap + body) * volume).coerceIn(-1.0, 1.0)
             out[i] = (s * Short.MAX_VALUE).toInt().toShort()
         }
         return out
     }
 
     private fun synthesizePocketDrop(): ShortArray {
-        val n = (sampleRate * 0.24).toInt()
+        val n = (sampleRate * 0.25).toInt()
         val out = ShortArray(n)
         for (i in 0 until n) {
             val t = i.toDouble() / sampleRate
-            val drop = sin(2.0 * PI * (390.0 - 230.0 * t * 3.4) * t) * exp(-t * 14.0)
-            val rattle = (Random.nextDouble() * 2.0 - 1.0) * exp(-t * 36.0) * 0.22
-            val chime = sin(2.0 * PI * 880.0 * t) * exp(-t * 10.0) * 0.34
-            val s = ((drop * 0.62 + rattle + chime) * 0.82).coerceIn(-1.0, 1.0)
+            // Authentic wooden rim clatter + hollow leather-net drop (double bounce, no cartoon chime)
+            val tap1 = (sin(2.0 * PI * 320.0 * t) * 0.55 + (Random.nextDouble() * 2.0 - 1.0) * 0.35) * exp(-t * 54.0)
+            val tap2 = if (t > 0.048) {
+                val t2 = t - 0.048
+                (sin(2.0 * PI * 228.0 * t2) * 0.65 + (Random.nextDouble() * 2.0 - 1.0) * 0.28) * exp(-t2 * 44.0)
+            } else 0.0
+            val settle = if (t > 0.112) {
+                val t3 = t - 0.112
+                sin(2.0 * PI * 165.0 * t3) * exp(-t3 * 32.0) * 0.45
+            } else 0.0
+            val s = ((tap1 * 0.85 + tap2 * 0.78 + settle) * 0.90).coerceIn(-1.0, 1.0)
             out[i] = (s * Short.MAX_VALUE).toInt().toShort()
         }
         return out

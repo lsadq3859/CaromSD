@@ -20,12 +20,12 @@ import kotlin.random.Random
  */
 object CarromPoolEngine {
 
-    const val SUB_STEPS = 10
-    const val WALL_RESTITUTION = 0.85f
-    const val DISC_RESTITUTION = 0.92f
+    const val SUB_STEPS = 12
+    const val WALL_RESTITUTION = 0.88f
+    const val DISC_RESTITUTION = 0.94f
     const val STRIKER_MASS = 2.25f
     const val DISC_MASS = 1.0f
-    const val STOP_SPEED_EPS = 5.0f
+    const val STOP_SPEED_EPS = 6.0f
 
     val pockets: List<Pair<Float, Float>> = listOf(
         (CP_INNER_MARGIN + 32f) to (CP_INNER_MARGIN + 32f),
@@ -118,7 +118,7 @@ object CarromPoolEngine {
 
     fun applyShot(state: CpMatchState, shot: CpShotCommand): CpMatchState {
         val power = shot.power.coerceIn(0.08f, 1f)
-        val speed = 420f + 1500f * power
+        val speed = 620f + 2250f * power
         val vx = cos(shot.angleRad) * speed
         val vy = sin(shot.angleRad) * speed
         val updated = state.discs.map {
@@ -166,9 +166,9 @@ object CarromPoolEngine {
                 }
                 val nx = d.x + d.vx * subDt
                 val ny = d.y + d.vy * subDt
-                // Light rolling drag when fast, gentle Coulomb stop when slow
-                val drag = (1f - 1.05f * subDt).coerceAtLeast(0.86f)
-                val decel = (if (spd > 320f) 118f else 165f) * subDt
+                // Silky fast powder glide when fast, clean Coulomb stop when slow
+                val drag = (1f - 0.78f * subDt).coerceAtLeast(0.86f)
+                val decel = (if (spd > 360f) 92f else 132f) * subDt
                 val newSpd = (spd * drag - decel).coerceAtLeast(0f)
                 val scale = newSpd / spd
                 mutable[i] = d.copy(x = nx, y = ny, vx = d.vx * scale, vy = d.vy * scale)

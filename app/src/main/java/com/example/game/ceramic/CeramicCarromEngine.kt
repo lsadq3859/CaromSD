@@ -19,12 +19,12 @@ import kotlin.random.Random
  */
 object CeramicCarromEngine {
 
-    private const val SUB_STEPS = 10
-    private const val MAX_SHOT_SPEED = 1380f
-    private const val CERAMIC_DRAG_PER_60HZ = 0.9905f // Silky long glide on glazed ceramic tile
+    private const val SUB_STEPS = 12
+    private const val MAX_SHOT_SPEED = 2050f
+    private const val CERAMIC_DRAG_PER_60HZ = 0.992f // Ultra-fast silky glide on glazed ceramic tile
     private const val STOP_SPEED_THRESHOLD = 10f
-    private const val WALL_RESTITUTION = 0.86f
-    private const val DISC_RESTITUTION = 0.93f
+    private const val WALL_RESTITUTION = 0.89f
+    private const val DISC_RESTITUTION = 0.95f
 
     private val minWall = CERAMIC_FRAME_MARGIN
     private val maxWall = CERAMIC_BOARD_SIZE - CERAMIC_FRAME_MARGIN

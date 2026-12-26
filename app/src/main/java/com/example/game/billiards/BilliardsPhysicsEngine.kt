@@ -219,7 +219,7 @@ object BilliardsPhysicsEngine {
         spinBoost: Float = 1f
     ): PoolBoardState {
         val power = shot.power.coerceIn(0.08f, 1f)
-        val speed = (520f + 1950f * power) * powerBoost.coerceIn(0.92f, 1.18f)
+        val speed = (700f + 2650f * power) * powerBoost.coerceIn(0.92f, 1.18f)
         val vx = cos(shot.angleRad) * speed
         val vy = sin(shot.angleRad) * speed
         val sX = (shot.spinX * spinBoost).coerceIn(-1.2f, 1.2f)
@@ -240,7 +240,7 @@ object BilliardsPhysicsEngine {
 
     fun stepPhysics(state: PoolBoardState, dtSeconds: Float): Pair<PoolBoardState, PoolStepEvents> {
         if (!state.isMoving) return state to PoolStepEvents()
-        val subSteps = 7
+        val subSteps = 10
         val subDt = dtSeconds.coerceIn(0.001f, 0.032f) / subSteps
         val mutable = state.balls.toMutableList()
         var firstHit = state.firstHitBallNum
@@ -266,8 +266,8 @@ object BilliardsPhysicsEngine {
                 }
                 val nx = b.x + b.vx * subDt
                 val ny = b.y + b.vy * subDt
-                val feltDrag = (1f - 0.88f * subDt).coerceAtLeast(0.88f)
-                val rollingDecel = 162f * subDt
+                val feltDrag = (1f - 0.66f * subDt).coerceAtLeast(0.88f)
+                val rollingDecel = 122f * subDt
                 val newSpd = (spd * feltDrag - rollingDecel).coerceAtLeast(0f)
                 val scale = if (spd > 0f) newSpd / spd else 0f
                 mutable[i] = b.copy(
@@ -312,26 +312,26 @@ object BilliardsPhysicsEngine {
 
                 if (!nearCornerY && x - POOL_BALL_R < minWallX) {
                     x = minWallX + POOL_BALL_R
-                    vx = -vx * 0.85f
+                    vx = -vx * 0.88f
                     vy += sx * 190f
                     sx *= 0.45f
                     hit = true
                 } else if (!nearCornerY && x + POOL_BALL_R > maxWallX) {
                     x = maxWallX - POOL_BALL_R
-                    vx = -vx * 0.85f
+                    vx = -vx * 0.88f
                     vy -= sx * 190f
                     sx *= 0.45f
                     hit = true
                 }
                 if (!nearCornerX && !nearSidePocket && y - POOL_BALL_R < minWallY) {
                     y = minWallY + POOL_BALL_R
-                    vy = -vy * 0.85f
+                    vy = -vy * 0.88f
                     vx -= sx * 190f
                     sx *= 0.45f
                     hit = true
                 } else if (!nearCornerX && !nearSidePocket && y + POOL_BALL_R > maxWallY) {
                     y = maxWallY - POOL_BALL_R
-                    vy = -vy * 0.85f
+                    vy = -vy * 0.88f
                     vx += sx * 190f
                     sx *= 0.45f
                     hit = true
@@ -375,7 +375,7 @@ object BilliardsPhysicsEngine {
                         var bsy = b.spinY
 
                         if (relNorm < 0f) {
-                            val restitution = 0.94f
+                            val restitution = 0.96f
                             val jImp = -(1f + restitution) * relNorm * 0.5f
                             avx -= jImp * nx
                             avy -= jImp * ny

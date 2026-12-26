@@ -2,6 +2,10 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -16,7 +20,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,8 +34,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChatBubble
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -132,6 +137,7 @@ fun BilliardsGameScreen(
     var showChat by remember { mutableStateOf(false) }
     var activeChatBubble by remember { mutableStateOf<String?>(null) }
     var showSpinPicker by remember { mutableStateOf(false) }
+    var showControlsDrawer by remember { mutableStateOf(false) }
     var cameraMode by remember { mutableIntStateOf(0) } // 0 = 2D Pro, 1 = 3D Arena Tilt, 2 = Zoomed Focus
     var isReplaying by remember { mutableStateOf(false) }
     var replayFrame by remember { mutableStateOf<ReplayFrame?>(null) }
@@ -291,108 +297,136 @@ fun BilliardsGameScreen(
     val railColor = if (tableItem.id == "table_classic") MahoganyMid else Color(tableItem.accentColorHex)
 
     LuxuryBackground {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Top HUD matching reference
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                PlayerHudChip(
-                    name = appState.player.username + when (board.playerGroup) {
-                        BallGroup.SOLIDS -> " (1-7)"
-                        BallGroup.STRIPES -> " (9-15)"
-                        BallGroup.NONE -> ""
-                    },
-                    level = appState.player.level,
-                    score = board.playerScore,
-                    coinsCount = board.balls.count { !it.isCue && it.pocketed },
-                    isActive = board.isPlayerTurn,
-                    accent = EmeraldBright,
-                    modifier = Modifier.weight(1f)
-                )
-
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.padding(horizontal = 4.dp)) {
-                    IconButton(
-                        onClick = { showChat = !showChat },
-                        modifier = Modifier.background(ArenaPanelMid, CircleShape).border(1.dp, GoldPrimary, CircleShape).testTag("pool_chat_button")
-                    ) {
-                        Icon(Icons.Default.ChatBubble, contentDescription = "Chat", tint = GoldBright, modifier = Modifier.size(18.dp))
-                    }
-                    IconButton(
-                        onClick = { paused = true },
-                        modifier = Modifier.background(ArenaPanelMid, CircleShape).border(1.dp, GoldPrimary, CircleShape).testTag("pool_pause_button")
-                    ) {
-                        Icon(Icons.Default.Pause, contentDescription = "Pause", tint = IvoryText, modifier = Modifier.size(20.dp))
-                    }
-                }
-
-                PlayerHudChip(
-                    name = if (config.source == PlaySource.PRACTICE) "Practice" else config.opponentName,
-                    level = config.opponentLevel,
-                    score = board.opponentScore,
-                    coinsCount = board.balls.count { !it.isCue && !it.pocketed },
-                    isActive = !board.isPlayerTurn,
-                    accent = RubyRed,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            // Status / Mode banner
-            Text(
-                text = when {
-                    isSpectator -> if (strings.isRtl) "مشاهدة مباشرة (للقراءة فقط)" else "LIVE SPECTATOR (READ-ONLY)"
-                    isReplaying -> if (strings.isRtl) "إعادة اللقطة (${replaySpeed}x)..." else "REPLAY (${replaySpeed}x)..."
-                    board.ballInHand -> strings.ballInHand
-                    board.foulMessage == "SCRATCH" -> strings.scratchFoul
-                    !board.isPlayerTurn && config.source != PlaySource.PRACTICE -> strings.opponentTurn
-                    else -> (if (config.fairPlayNormalized) "FAIR PLAY • " else "") + "${config.poolMode.labelEn} • ${strings.yourTurn}"
-                },
-                color = if (board.foulMessage != null || board.ballInHand) RubyRed else if (isReplaying || isSpectator) GemCyan else GoldBright,
-                fontFamily = CairoFont,
-                fontWeight = FontWeight.Bold,
-                fontSize = 13.sp,
-                modifier = Modifier.padding(vertical = 3.dp)
-            )
-
-            AnimatedVisibility(visible = activeChatBubble != null) {
-                Box(
-                    modifier = Modifier
-                        .padding(bottom = 4.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(GoldBright)
-                        .padding(horizontal = 14.dp, vertical = 4.dp)
-                ) {
-                    Text(activeChatBubble.orEmpty(), color = ArenaVoid, fontFamily = CairoFont, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                }
-            }
-
-            // Playable 3D Billiards Table + Side Power Bar
-            Row(
+            Column(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
+                    .fillMaxSize()
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                PowerGaugeBar(
-                    power = aimPower,
+                // Ultra-slim collapsible top bar — reserves minimal vertical height so table fills screen cleanly
+                Row(
                     modifier = Modifier
-                        .fillMaxHeight(0.65f)
-                        .padding(end = 6.dp)
-                )
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    // Compact score pill (player vs opponent)
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(ArenaPanelDark.copy(alpha = 0.86f))
+                            .border(1.dp, GoldPrimary.copy(alpha = 0.55f), RoundedCornerShape(24.dp))
+                            .clickable { showControlsDrawer = !showControlsDrawer; sound.playButtonClick() }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(if (board.isPlayerTurn) EmeraldBright else Color.Gray.copy(alpha = 0.45f))
+                        )
+                        Text(
+                            text = "${board.playerScore}",
+                            color = if (board.isPlayerTurn) EmeraldBright else IvoryText,
+                            fontFamily = RajdhaniFont,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp
+                        )
+                        Text(
+                            text = ":",
+                            color = GoldPrimary,
+                            fontFamily = RajdhaniFont,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+                        Text(
+                            text = "${board.opponentScore}",
+                            color = if (!board.isPlayerTurn) RubyRed else IvoryText,
+                            fontFamily = RajdhaniFont,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(if (!board.isPlayerTurn) RubyRed else Color.Gray.copy(alpha = 0.45f))
+                        )
+                    }
 
-                // Free 360° Table Camera + Smart Touch (Orbit / Pinch Zoom / Aim isolation)
+                    // Show status badge only when critical (foul, ball in hand, replay, spectator)
+                    val criticalStatus = when {
+                        isSpectator -> if (strings.isRtl) "مشاهدة" else "LIVE"
+                        isReplaying -> "${replaySpeed}x"
+                        board.ballInHand -> strings.ballInHand
+                        board.foulMessage == "SCRATCH" -> strings.scratchFoul
+                        else -> null
+                    }
+                    if (criticalStatus != null) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(ArenaPanelDark.copy(alpha = 0.9f))
+                                .border(1.dp, if (board.foulMessage != null || board.ballInHand) RubyRed else GemCyan, RoundedCornerShape(14.dp))
+                                .padding(horizontal = 10.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = criticalStatus,
+                                color = if (board.foulMessage != null || board.ballInHand) RubyRed else GemCyan,
+                                fontFamily = CairoFont,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    // Compact collapsed action buttons (Expand Controls Drawer + Pause)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { showControlsDrawer = !showControlsDrawer; sound.playButtonClick() },
+                            modifier = Modifier
+                                .background(
+                                    if (showControlsDrawer) GoldPrimary else ArenaPanelDark.copy(alpha = 0.86f),
+                                    CircleShape
+                                )
+                                .border(1.dp, GoldPrimary.copy(alpha = 0.8f), CircleShape)
+                                .testTag("pool_controls_toggle_button")
+                        ) {
+                            Icon(
+                                imageVector = if (showControlsDrawer) Icons.Default.Close else Icons.Default.Tune,
+                                contentDescription = if (strings.isRtl) "أدوات الطاولة" else "Table Controls",
+                                tint = if (showControlsDrawer) ArenaVoid else GoldBright,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = { paused = true },
+                            modifier = Modifier
+                                .background(ArenaPanelDark.copy(alpha = 0.86f), CircleShape)
+                                .border(1.dp, GoldPrimary.copy(alpha = 0.8f), CircleShape)
+                                .testTag("pool_pause_button")
+                        ) {
+                            Icon(Icons.Default.Pause, contentDescription = "Pause", tint = IvoryText, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                }
+
+                // Full-screen Playable Billiards Table — guaranteed ZERO rail or pocket clipping
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .aspectRatio(1.0f / 1.88f) // Upright vertical pool table ideal for mobile portrait!
+                        .fillMaxWidth()
+                        .padding(horizontal = 2.dp, vertical = 2.dp)
                         .graphicsLayer {
                             rotationX = cam.pitch
                             rotationZ = cam.yaw
@@ -470,7 +504,7 @@ fun BilliardsGameScreen(
                                                 val tableDx = rotPy
                                                 val tableDy = -rotPx
                                                 aimAngle = atan2(tableDy, tableDx)
-                                                aimPower = (len / (size.height * 0.28f)).coerceIn(0.08f, 1f)
+                                                aimPower = (len / (size.height * 0.20f)).coerceIn(0.08f, 1f)
                                             }
                                         }
                                     }
@@ -704,63 +738,149 @@ fun BilliardsGameScreen(
                 }
             }
 
-            // Bottom Free 360° Camera Toolbar + Spin, Replay & Share Highlight!
-            Column(
+            // Floating active chat bubble (only appears briefly when sent)
+            AnimatedVisibility(
+                visible = activeChatBubble != null,
                 modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 56.dp),
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(GoldBright)
+                        .padding(horizontal = 14.dp, vertical = 5.dp)
+                ) {
+                    Text(activeChatBubble.orEmpty(), color = ArenaVoid, fontFamily = CairoFont, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+            }
+
+            // Auto-hiding Power Gauge — appears sleekly on edge ONLY while actively pulling a shot
+            AnimatedVisibility(
+                visible = isAiming && aimPower > 0.02f,
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 6.dp),
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                PowerGaugeBar(
+                    power = aimPower,
+                    modifier = Modifier.fillMaxHeight(0.48f)
+                )
+            }
+
+            // Collapsible Floating Controls Drawer (hidden by default so the entire screen belongs to the table!)
+            AnimatedVisibility(
+                visible = showControlsDrawer,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .windowInsetsPadding(WindowInsets.navigationBars)
-                    .padding(top = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                enter = fadeIn() + slideInVertically { it / 2 },
+                exit = fadeOut() + slideOutVertically { it / 2 }
             ) {
-                TableCameraToolbar(
-                    rig = cameraRig,
-                    isRtl = strings.isRtl,
-                    onCameraAction = { sound.playCameraWhoosh() },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(ArenaPanelDark.copy(alpha = 0.94f))
+                        .border(1.2.dp, GoldPrimary.copy(alpha = 0.72f), RoundedCornerShape(20.dp))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (!isSpectator) {
-                        ControlPillButton(
-                            icon = null,
-                            label = "${strings.spin} (${if (spinY > 0.2f) "↑" else if (spinY < -0.2f) "↓" else "•"})",
-                            onClick = { showSpinPicker = !showSpinPicker; sound.playButtonClick() },
-                            modifier = Modifier.weight(1f),
-                            testTag = "pool_spin_button"
+                    // Full Player Names, Levels & Groups
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PlayerHudChip(
+                            name = appState.player.username + when (board.playerGroup) {
+                                BallGroup.SOLIDS -> " (1-7)"
+                                BallGroup.STRIPES -> " (9-15)"
+                                BallGroup.NONE -> ""
+                            },
+                            level = appState.player.level,
+                            score = board.playerScore,
+                            coinsCount = board.balls.count { !it.isCue && it.pocketed },
+                            isActive = board.isPlayerTurn,
+                            accent = EmeraldBright,
+                            modifier = Modifier.weight(1f)
+                        )
+                        PlayerHudChip(
+                            name = if (config.source == PlaySource.PRACTICE) "Practice" else config.opponentName,
+                            level = config.opponentLevel,
+                            score = board.opponentScore,
+                            coinsCount = board.balls.count { !it.isCue && !it.pocketed },
+                            isActive = !board.isPlayerTurn,
+                            accent = RubyRed,
+                            modifier = Modifier.weight(1f)
                         )
                     }
-                    ControlPillButton(
-                        icon = Icons.Default.Replay,
-                        label = "${replaySpeed}x",
-                        enabled = board.lastReplay.isNotEmpty() && !board.isMoving && !isReplaying,
-                        onClick = {
-                            replaySpeed = when (replaySpeed) { 1f -> 0.5f; 0.5f -> 2f; else -> 1f }
-                            isReplaying = true
-                            sound.playButtonClick()
-                        },
-                        modifier = Modifier.weight(1f),
-                        testTag = "pool_replay_button"
+
+                    TableCameraToolbar(
+                        rig = cameraRig,
+                        isRtl = strings.isRtl,
+                        onCameraAction = { sound.playCameraWhoosh() },
+                        modifier = Modifier.fillMaxWidth()
                     )
-                    ControlPillButton(
-                        icon = null,
-                        label = if (strings.isRtl) "مشاركة" else "Share",
-                        enabled = board.lastReplay.isNotEmpty(),
-                        onClick = {
-                            val title = "${config.poolMode.labelEn} Highlight"
-                            val summary = "${appState.player.username} scored ${board.playerScore} vs ${config.opponentName} (${board.opponentScore})"
-                            onSaveHighlight?.invoke(config.poolMode.ruleKey, title, summary)
-                            val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(android.content.Intent.EXTRA_TEXT, "$title — $summary #UltimateCarromBilliards")
-                            }
-                            context.startActivity(android.content.Intent.createChooser(shareIntent, title))
-                        },
-                        modifier = Modifier.weight(0.9f),
-                        testTag = "pool_share_highlight_button"
-                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (!isSpectator) {
+                            ControlPillButton(
+                                icon = null,
+                                label = "${strings.spin} (${if (spinY > 0.2f) "↑" else if (spinY < -0.2f) "↓" else "•"})",
+                                onClick = { showSpinPicker = true; showControlsDrawer = false; sound.playButtonClick() },
+                                modifier = Modifier.weight(1f),
+                                testTag = "pool_spin_button"
+                            )
+                        }
+                        ControlPillButton(
+                            icon = Icons.Default.Replay,
+                            label = "${replaySpeed}x",
+                            enabled = board.lastReplay.isNotEmpty() && !board.isMoving && !isReplaying,
+                            onClick = {
+                                replaySpeed = when (replaySpeed) { 1f -> 0.5f; 0.5f -> 2f; else -> 1f }
+                                isReplaying = true
+                                showControlsDrawer = false
+                                sound.playButtonClick()
+                            },
+                            modifier = Modifier.weight(0.9f),
+                            testTag = "pool_replay_button"
+                        )
+                        ControlPillButton(
+                            icon = Icons.Default.ChatBubble,
+                            label = if (strings.isRtl) "رسائل" else "Chat",
+                            onClick = { showChat = true; showControlsDrawer = false; sound.playButtonClick() },
+                            modifier = Modifier.weight(0.85f),
+                            testTag = "pool_chat_button"
+                        )
+                        ControlPillButton(
+                            icon = null,
+                            label = if (strings.isRtl) "مشاركة" else "Share",
+                            enabled = board.lastReplay.isNotEmpty(),
+                            onClick = {
+                                val title = "${config.poolMode.labelEn} Highlight"
+                                val summary = "${appState.player.username} scored ${board.playerScore} vs ${config.opponentName} (${board.opponentScore})"
+                                onSaveHighlight?.invoke(config.poolMode.ruleKey, title, summary)
+                                val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(android.content.Intent.EXTRA_TEXT, "$title — $summary #UltimateCarromBilliards")
+                                }
+                                context.startActivity(android.content.Intent.createChooser(shareIntent, title))
+                            },
+                            modifier = Modifier.weight(0.9f),
+                            testTag = "pool_share_highlight_button"
+                        )
+                    }
                 }
             }
         }

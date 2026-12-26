@@ -373,7 +373,7 @@ fun CeramicCarromScreen(
                                     val len = hypot(pull.x, pull.y)
                                     if (len > 6f) {
                                         aimAngle = atan2(pull.y, pull.x)
-                                        aimPower = (len / (size.width * 0.34f)).coerceIn(0.08f, 1f)
+                                        aimPower = (len / (size.width * 0.25f)).coerceIn(0.08f, 1f)
                                     } else {
                                         aimPower = 0f
                                     }

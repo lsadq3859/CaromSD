@@ -167,7 +167,7 @@ object CarromPhysicsEngine {
 
     fun applyShot(state: CarromBoardState, shot: CarromShotCommand, powerStatBoost: Float = 1.0f): CarromBoardState {
         val power = shot.power.coerceIn(0.08f, 1f)
-        val speed = (380f + 1380f * power) * powerStatBoost.coerceIn(0.92f, 1.15f)
+        val speed = (560f + 2050f * power) * powerStatBoost.coerceIn(0.92f, 1.15f)
         val vx = cos(shot.angleRad) * speed
         val vy = sin(shot.angleRad) * speed
         val updated = state.discs.map {
@@ -186,7 +186,7 @@ object CarromPhysicsEngine {
 
     fun stepPhysics(state: CarromBoardState, dtSeconds: Float): Pair<CarromBoardState, CarromStepEvents> {
         if (!state.isMoving) return state to CarromStepEvents()
-        val subSteps = 6
+        val subSteps = 8
         val subDt = (dtSeconds.coerceIn(0.001f, 0.033f)) / subSteps
         val mutable = state.discs.toMutableList()
         var collisions = 0
@@ -209,9 +209,9 @@ object CarromPhysicsEngine {
                 }
                 val nx = d.x + d.vx * subDt
                 val ny = d.y + d.vy * subDt
-                // Coulomb + rolling drag tuned for smooth glossy carrom powder feel
-                val drag = (1f - 1.18f * subDt).coerceAtLeast(0.85f)
-                val decel = 148f * subDt
+                // Coulomb + rolling drag tuned for fast glossy carrom powder feel
+                val drag = (1f - 0.84f * subDt).coerceAtLeast(0.85f)
+                val decel = 102f * subDt
                 val newSpd = (spd * drag - decel).coerceAtLeast(0f)
                 val scale = if (spd > 0f) newSpd / spd else 0f
                 mutable[i] = d.copy(x = nx, y = ny, vx = d.vx * scale, vy = d.vy * scale)
@@ -242,20 +242,20 @@ object CarromPhysicsEngine {
                 var hit = false
                 if (x - d.radius < minWall) {
                     x = minWall + d.radius
-                    vx = -vx * 0.84f
+                    vx = -vx * 0.87f
                     hit = true
                 } else if (x + d.radius > maxWall) {
                     x = maxWall - d.radius
-                    vx = -vx * 0.84f
+                    vx = -vx * 0.87f
                     hit = true
                 }
                 if (y - d.radius < minWall) {
                     y = minWall + d.radius
-                    vy = -vy * 0.84f
+                    vy = -vy * 0.87f
                     hit = true
                 } else if (y + d.radius > maxWall) {
                     y = maxWall - d.radius
-                    vy = -vy * 0.84f
+                    vy = -vy * 0.87f
                     hit = true
                 }
                 if (hit) {
@@ -297,7 +297,7 @@ object CarromPhysicsEngine {
                         var bvx = b.vx
                         var bvy = b.vy
                         if (relNorm < 0f) {
-                            val restitution = 0.90f
+                            val restitution = 0.93f
                             val jImp = -(1f + restitution) * relNorm / (1f / massA + 1f / massB)
                             avx -= (jImp / massA) * nx
                             avy -= (jImp / massA) * ny
