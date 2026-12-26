@@ -28,9 +28,25 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
-      - name: Create temporary debug keystore if missing
+      - name: Restore optional game google-services.json from Secret
+        env:
+          GAME_GOOGLE_SERVICES_JSON_B64: ${{ secrets.GAME_GOOGLE_SERVICES_JSON_B64 }}
         run: |
-          if [ ! -f debug.keystore ]; then
+          if [ -n "$GAME_GOOGLE_SERVICES_JSON_B64" ]; then
+            echo "$GAME_GOOGLE_SERVICES_JSON_B64" | base64 -d > app/google-services.json
+            echo "Game google-services.json restored from secret."
+          else
+            echo "No GAME_GOOGLE_SERVICES_JSON_B64 secret set; building offline-safe game APK."
+          fi
+
+      - name: Restore optional signing keystore or create temporary debug keystore
+        env:
+          ANDROID_DEBUG_KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$ANDROID_DEBUG_KEYSTORE_B64" ]; then
+            echo "$ANDROID_DEBUG_KEYSTORE_B64" | base64 -d > debug.keystore
+            echo "Debug keystore restored from secret."
+          elif [ ! -f debug.keystore ]; then
             keytool -genkeypair -v \
               -keystore debug.keystore \
               -storepass android \
@@ -52,6 +68,10 @@ jobs:
           name: CarromBilliards-Game-Distribution-APK
           path: CarromBilliards-Game-Distribution.apk
           if-no-files-found: error
+
+      - name: Clean up restored secrets from runner
+        if: always()
+        run: rm -f app/google-services.json debug.keystore
 
   build-owner-private-app:
     name: Build Owner App (Gift Manager)
@@ -84,6 +104,16 @@ jobs:
             echo "No OWNER_GOOGLE_SERVICES_JSON_B64 secret set; building shell APK without live Firebase config."
           fi
 
+      - name: Restore optional signing keystore for consistent SHA-1
+        env:
+          ANDROID_DEBUG_KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$ANDROID_DEBUG_KEYSTORE_B64" ]; then
+            mkdir -p "$HOME/.android"
+            echo "$ANDROID_DEBUG_KEYSTORE_B64" | base64 -d > "$HOME/.android/debug.keystore"
+            echo "Owner debug keystore restored from secret."
+          fi
+
       - name: Test and assemble Owner Gift Manager APK
         run: ./owner-admin-app/gradlew -p owner-admin-app :app:testDebugUnitTest :app:assembleDebug --console=plain --no-configuration-cache
 
@@ -96,3 +126,7 @@ jobs:
           name: GiftManager-Owner-Private-APK
           path: GiftManager-Owner-Private.apk
           if-no-files-found: error
+
+      - name: Clean up restored secrets from runner
+        if: always()
+        run: rm -f owner-admin-app/app/google-services.json "$HOME/.android/debug.keystore"

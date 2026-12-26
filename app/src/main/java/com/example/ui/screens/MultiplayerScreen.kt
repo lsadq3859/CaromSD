@@ -40,6 +40,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,11 +66,15 @@ import com.example.data.model.GameCategory
 import com.example.data.model.LaunchMatchConfig
 import com.example.data.model.PlaySource
 import com.example.data.model.PoolSubMode
+import com.example.data.remote.LanDiscoveredRoom
+import com.example.data.remote.LanSessionState
+import com.example.data.remote.LanStatus
 import com.example.data.remote.onGoogleSignInClicked
 import com.example.data.remote.signOutUser
 import com.example.ui.AppUiState
 import com.example.ui.components.GoldRibbonHeader
 import com.example.ui.components.GoldenActionButton
+import com.example.ui.components.LocalLanMultiplayerCard
 import com.example.ui.components.LuxuryBackground
 import com.example.ui.components.LuxuryCard
 import com.example.ui.theme.ArenaPanelMid
@@ -96,7 +102,14 @@ fun MultiplayerScreen(
     onShowMessage: (String) -> Unit,
     onSpectateRoom: (com.example.data.remote.CloudMatchRoom) -> Unit = {},
     onBlockPlayer: (String) -> Unit = {},
-    onReportPlayer: (targetName: String, reason: String) -> Unit = { _, _ -> }
+    onReportPlayer: (targetName: String, reason: String) -> Unit = { _, _ -> },
+    lanState: LanSessionState = LanSessionState(),
+    onStartLanDiscovery: () -> Unit = {},
+    onStopLanDiscovery: () -> Unit = {},
+    onHostLanRoom: (String) -> Unit = {},
+    onJoinLanDiscovered: (LanDiscoveredRoom) -> Unit = {},
+    onJoinLanManual: (String, String) -> Unit = { _, _ -> },
+    onCancelLanSession: () -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
 
@@ -110,6 +123,37 @@ fun MultiplayerScreen(
     var friendNameInput by remember { mutableStateOf("") }
     var selectedGameKey by remember { mutableStateOf("POOL_8BALL") }
     var createdRoomCode by remember { mutableStateOf<String?>(null) }
+    var launchedLanRoomId by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(Unit) {
+        onStartLanDiscovery()
+        onDispose {
+            onStopLanDiscovery()
+        }
+    }
+
+    LaunchedEffect(lanState.status, lanState.activeRoom?.id) {
+        val room = lanState.activeRoom
+        if (lanState.status == LanStatus.CONNECTED && room != null && room.id != launchedLanRoomId) {
+            launchedLanRoomId = room.id
+            val isCarrom = room.gameMode.startsWith("CARROM")
+            val oppName = if (lanState.isHost) (room.guestName ?: "Friend") else room.hostName
+            val oppLevel = if (lanState.isHost) (room.guestLevel?.toInt() ?: 1) else room.hostLevel.toInt()
+            val cfg = LaunchMatchConfig(
+                category = if (isCarrom) GameCategory.CARROM else GameCategory.BILLIARDS,
+                carromMode = CarromSubMode.CLASSIC,
+                poolMode = if (room.gameMode == "POOL_9BALL") PoolSubMode.NINE_BALL else PoolSubMode.EIGHT_BALL,
+                source = PlaySource.ONLINE_ROOM,
+                roomId = room.id,
+                roomCode = room.roomCode,
+                opponentName = oppName,
+                opponentLevel = oppLevel,
+                fairPlayNormalized = true,
+                isHost = lanState.isHost
+            )
+            onLaunchMatch(if (isCarrom) AppScreen.CarromMatch(cfg) else AppScreen.BilliardsMatch(cfg))
+        }
+    }
 
     LuxuryBackground {
         Column(
@@ -129,6 +173,20 @@ fun MultiplayerScreen(
                     .windowInsetsPadding(WindowInsets.navigationBars),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // Zero-setup Local Wi-Fi / Hotspot Multiplayer (works immediately without Firebase or accounts!)
+                LocalLanMultiplayerCard(
+                    lanState = lanState,
+                    strings = strings,
+                    onHostRoom = onHostLanRoom,
+                    onJoinDiscovered = onJoinLanDiscovered,
+                    onJoinManual = onJoinLanManual,
+                    onCancelSession = onCancelLanSession,
+                    onRefreshScan = {
+                        onStopLanDiscovery()
+                        onStartLanDiscovery()
+                    }
+                )
+
                 // Google Sign-In / Cloud Status Card
                 LuxuryCard(modifier = Modifier.fillMaxWidth()) {
                     Column(

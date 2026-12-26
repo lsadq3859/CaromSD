@@ -142,12 +142,18 @@ fun BilliardsGameScreen(
     var isReplaying by remember { mutableStateOf(false) }
     var replayFrame by remember { mutableStateOf<ReplayFrame?>(null) }
 
+    val isSpectatorInit = config.isSpectator || config.source == PlaySource.SPECTATOR
     var board by remember {
+        val initial = BilliardsPhysicsEngine.createInitialBoard(
+            mode = config.poolMode,
+            trickShotIndex = config.careerStage?.stageNumber ?: 0
+        )
         mutableStateOf(
-            BilliardsPhysicsEngine.createInitialBoard(
-                mode = config.poolMode,
-                trickShotIndex = config.careerStage?.stageNumber ?: 0
-            )
+            if (config.source == PlaySource.ONLINE_ROOM && !isSpectatorInit && config.roomId != null && !config.isHost) {
+                initial.copy(isPlayerTurn = false)
+            } else {
+                initial
+            }
         )
     }
     var resultRecorded by remember { mutableStateOf(false) }

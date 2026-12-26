@@ -137,12 +137,18 @@ fun CarromGameScreen(
     var paused by remember { mutableStateOf(false) }
     var showChat by remember { mutableStateOf(false) }
     var activeChatBubble by remember { mutableStateOf<String?>(null) }
+    val isSpectatorInit = config.isSpectator || config.source == PlaySource.SPECTATOR
     var board by remember {
+        val initial = CarromPhysicsEngine.createInitialBoard(
+            mode = config.carromMode,
+            trickShotStage = if (config.careerStage?.isTrickShot == true) config.careerStage.stageNumber else null
+        )
         mutableStateOf(
-            CarromPhysicsEngine.createInitialBoard(
-                mode = config.carromMode,
-                trickShotStage = if (config.careerStage?.isTrickShot == true) config.careerStage.stageNumber else null
-            )
+            if (config.source == PlaySource.ONLINE_ROOM && !isSpectatorInit && config.roomId != null && !config.isHost) {
+                initial.copy(isPlayerTurn = false)
+            } else {
+                initial
+            }
         )
     }
     var resultRecorded by remember { mutableStateOf(false) }

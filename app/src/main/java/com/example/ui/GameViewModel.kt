@@ -41,6 +41,9 @@ import com.example.data.remote.CloudLiveConfig
 import com.example.data.remote.CloudMatchRoom
 import com.example.data.remote.CloudPlayerGift
 import com.example.data.remote.FirestoreRepository
+import com.example.data.remote.LanDiscoveredRoom
+import com.example.data.remote.LanSessionState
+import com.example.data.remote.LocalLanMultiplayerManager
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
@@ -117,6 +120,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     private val firebaseReady: Boolean = FirebaseApp.getApps(application).isNotEmpty()
     private val firebaseAuth: FirebaseAuth? = if (firebaseReady) Firebase.auth else null
     val firestoreRepo: FirestoreRepository? = if (firebaseReady) FirestoreRepository(application) else null
+    val lanManager = LocalLanMultiplayerManager()
+    val lanState: StateFlow<LanSessionState> = lanManager.state
+    private var lastLanDisconnectId = 0L
 
     private val _screenStack = MutableStateFlow<List<AppScreen>>(listOf(AppScreen.Home))
     val currentScreen: StateFlow<AppScreen> = MutableStateFlow<AppScreen>(AppScreen.Home).also { flow ->
@@ -278,6 +284,21 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch { seedIfNeeded() }
         firebaseAuth?.addAuthStateListener(authListener)
+        viewModelScope.launch {
+            lanManager.state.collect { lan ->
+                val lanRoom = lan.activeRoom
+                if (lanRoom != null) {
+                    _activeRoom.value = lanRoom
+                } else if (LocalLanMultiplayerManager.isLanRoomId(_activeRoom.value?.id)) {
+                    _activeRoom.value = null
+                }
+                if (lan.disconnectedEventId > lastLanDisconnectId) {
+                    lastLanDisconnectId = lan.disconnectedEventId
+                    val isAr = uiState.value.player.languageCode == "ar"
+                    showToast(if (isAr) "انقطع الاتصال بصديقك" else "Friend disconnected")
+                }
+            }
+        }
     }
 
     private suspend fun seedIfNeeded() {
@@ -907,7 +928,38 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         onReady(cfg)
     }
 
+    fun startLanDiscovery() {
+        lanManager.startDiscovery()
+    }
+
+    fun stopLanDiscovery() {
+        lanManager.stopDiscovery()
+    }
+
+    fun hostLanRoom(gameModeKey: String) {
+        val p = uiState.value.player
+        lanManager.hostRoom(gameModeKey, p.username, p.level)
+    }
+
+    fun joinLanDiscovered(room: LanDiscoveredRoom) {
+        val p = uiState.value.player
+        lanManager.joinRoom(room.hostIp, room.roomCode, p.username, p.level, room.port)
+    }
+
+    fun joinLanManual(hostIp: String, roomCode: String) {
+        val p = uiState.value.player
+        lanManager.joinRoom(hostIp, roomCode, p.username, p.level)
+    }
+
+    fun cancelLanSession() {
+        lanManager.stopSessionKeepDiscovery()
+    }
+
     fun submitOnlineShot(roomId: String, shotPayload: String, winnerUid: String? = null) {
+        if (LocalLanMultiplayerManager.isLanRoomId(roomId)) {
+            lanManager.sendShot(shotPayload, winnerUid)
+            return
+        }
         viewModelScope.launch {
             val room = _activeRoom.value ?: return@launch
             val repo = firestoreRepo ?: return@launch
@@ -925,6 +977,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearActiveRoom() {
+        if (LocalLanMultiplayerManager.isLanRoomId(_activeRoom.value?.id)) {
+            lanManager.stopSessionKeepDiscovery()
+        }
         activeRoomJob?.cancel()
         _activeRoom.value = null
     }
@@ -1303,6 +1358,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         super.onCleared()
         firebaseAuth?.removeAuthStateListener(authListener)
+        lanManager.stopAll()
         sound.release()
     }
 }

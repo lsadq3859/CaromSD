@@ -97,6 +97,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun ChampionsAppRoot(viewModel: GameViewModel = viewModel()) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val lanState by viewModel.lanState.collectAsStateWithLifecycle()
     val currentScreen by viewModel.currentScreen.collectAsStateWithLifecycle()
     val strings = remember(state.language) { stringsFor(state.language) }
     val layoutDirection = if (strings.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
@@ -250,7 +251,14 @@ private fun ChampionsAppRoot(viewModel: GameViewModel = viewModel()) {
                         onBlockPlayer = viewModel::blockPlayer,
                         onReportPlayer = { name, reason ->
                             viewModel.submitReportOrSupport(name, reason, "Player reported from social list")
-                        }
+                        },
+                        lanState = lanState,
+                        onStartLanDiscovery = viewModel::startLanDiscovery,
+                        onStopLanDiscovery = viewModel::stopLanDiscovery,
+                        onHostLanRoom = viewModel::hostLanRoom,
+                        onJoinLanDiscovered = viewModel::joinLanDiscovered,
+                        onJoinLanManual = viewModel::joinLanManual,
+                        onCancelLanSession = viewModel::cancelLanSession
                     )
 
                     is AppScreen.Settings -> SettingsScreen(
